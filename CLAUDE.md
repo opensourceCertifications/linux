@@ -1,0 +1,117 @@
+# CLAUDE.md
+
+@AGENTS.md
+
+> **Chaos lab:** destructive breaks aimed at the disposable `testenv` VM are the intended work here. See AGENTS.md.
+
+> **Project stage:** in active development. One contributor (Aidan), no users. Don't spend effort on legacy,
+> backwards compatibility, migration paths or other developers: change or delete freely. Debug output such as
+> `main.go` printing the session private key is accepted for now.
+
+Linux chaos-engineering certification lab. Two AlmaLinux 9 VMs (Vagrant + **libvirt**):
+
+- **monitor** (`192.168.56.10`): runs the Go orchestrator (`go/main.go`) and Ansible.
+- **testenv** (`192.168.56.11`): the candidate's machine. Breaks run here as root.
+
+The monitor periodically picks a random **break**, compiles it with per-run secrets baked in,
+copies it to testenv, runs it, and collects encrypted progress reports. After the session,
+Ansible **checks** whether the candidate repaired testenv.
+
+## Layout
+
+```
+go/                      Go module "chaos-agent" (go 1.24, toolchain 1.24.5)
+  main.go                monitor: scheduler, listener, compile+scp+ssh, fake NTP setup
+  breaks/cheap/<name>/   one `package main` file per break dir; run every 60–120 s
+  breaks/expensive/<name>/  run every 300–420 s (and once at startup on branch 69)
+  breaks/docs/           break-family catalog (families.md) — design reference
+  library/               shared code linked into breaks: CorruptFile, CyclicJumble,
+                         PickRandomBinaries (+ denylist), SendMessage/EncryptMessage
+  library/ssh/           GenerateKeys (NaCl box keypair, base64)
+  library/types/         ChaosMessage, FileMeta
+  library/monitor/       monitor-only: fake NTP server + nftables redirect (needs sudo nft)
+  old/                   legacy separate module — ignore; not built, not linted
+ansible/                 post-session checks (branch 69 layout)
+  checks.yml             entrypoint: Play0 bootstrap → Play1 init /tmp/results.yml →
+                         Play2 include every checks/*.yml → Play3 fetch to ansible/results/
+  checks/<x>_check.yml   top-level check, auto-discovered (only top-level files are included)
+  checks/<x>/            sub-task files for that check (not auto-included)
+  vars/<x>_policy.yml    per-check policy, loaded by the check via include_vars
+  library/write_check_summary.yml   writes {check_name: {status, checked, ...}} into results
+old_ansible/             pre-69 work_items design; reference only
+scripts/                 monitor_script.sh (VM provisioning), gen_docs.sh, ensure_bash_header.sh
+docs/                    hand-written docs + gomarkdoc output under docs/go/ (generated)
+Vagrantfile              libvirt, virtiofs mounts: repo → /vagrant, ./transfer → /vagrant_transfer
+```
+
+## How a chaos cycle works (`runChaosCycle` in go/main.go)
+
+1. `pickRandomFile(dir)` globs `dir/*/*.go`: **one directory per break, one .go file in it.**
+   A `.go` file directly in `breaks/cheap/` or nested deeper is never picked.
+2. Fresh NaCl box keypair; TCP listener on an ephemeral port on `0.0.0.0`.
+3. `go build` with `-ldflags -X=main.MonitorIP=… -X=main.MonitorPortStr=… -X=main.EncryptionKey=<pubkey b64>`,
+   restricted env (`GOOS=linux GOARCH=amd64 CGO_ENABLED=0 GOFLAGS= GOTOOLCHAIN=local`), output `/tmp/break_tool`.
+   The source path must be under `./breaks/` — **run the monitor from `go/`**.
+4. `scp`/`ssh` using `~/.ssh/config` host alias `testenv` (User root) → runs `/tmp/break_tool`.
+5. Listener decrypts frames (`uint32 BE length` + base64(`box.SealAnonymous`) + `\n`), JSON `ChaosMessage{status,message,token}`.
+   Listener closes after 30 s with no connection, or once every `init` token has an `operation_complete`.
+
+## Break contract (every break must follow this)
+
+- `package main`, alone in `go/breaks/{cheap,expensive}/<name>/<name>.go`, imports `chaos-agent/library`.
+- Declare exactly: `MonitorIP, MonitorPortStr string; MonitorPort int; EncryptionKey, Token string`.
+  Missing vars → `-X` silently does nothing; using undeclared ones → compile error that kills every cycle
+  of that tier (this happened with `expensive/time` on branch 69).
+- `init()`: parse `MonitorPortStr` → `MonitorPort`, `Token = library.GenerateToken(16)`, send `init` (message = token).
+- Report with `library.SendMessage(MonitorIP, MonitorPort, status, msg, Token, EncryptionKey)`.
+  Statuses: `init`, `chaos_report`, `error` (both appended to `/tmp/chaos_reports.log` on monitor),
+  `general`, `variable` (currently a no-op on the monitor), `operation_complete`.
+- **Always** send `operation_complete` on every exit path, including failures; otherwise the monitor waits for the 30 s timeout.
+- Use `crypto/rand` only (gosec + repo convention); never `math/rand`.
+- Must not break the lab itself: SSH from monitor (root key auth), the message channel, the denylist in
+  `library/file_selector.go` (`ld-linux`, `libc`, `/etc/passwd`, `/etc/sudoers`, `/etc/pam.d/`).
+- Every break needs a matching Ansible check that can detect it from scratch (branch 69 design: checks
+  discover state themselves; they do not receive a list of broken files).
+
+## Commands
+
+```bash
+# Go (always from go/ — module root)
+cd go && go build ./... && go vet ./...
+cd go && golangci-lint run --config=../.golangci.yml ./...   # v2 config; not installed on host by default
+cd go && go build -o /dev/null ./breaks/cheap/<name>/        # compile-check one break
+bash scripts/gen_docs.sh                                       # regenerate docs/go/** (gomarkdoc)
+
+# Lint everything the way CI/pre-commit does
+pre-commit run --all-files
+
+# Lab
+vagrant up                                                     # libvirt provider
+vagrant ssh monitor -c 'cd /vagrant/go && go run .'            # orchestrator (loops forever)
+vagrant ssh monitor -c 'cd /vagrant/ansible && ansible-playbook checks.yml'
+```
+
+## Conventions
+
+- Commit messages: `<type>: <issue/branch>: <description>`, e.g. `feat: 69: adding in time check`.
+  Types seen: feat, fix, refactor, docs, review, precommit. Branch names are the issue number.
+- Go lint: golangci-lint v2 with gosec, revive (exported), cyclop (max 15), gocritic (many tags).
+  Annotate justified gosec exceptions inline (`// #nosec G204 -- reason`), as existing code does.
+- Shell: must start with a `## ` doc header after the shebang (`scripts/ensure_bash_header.sh`),
+  `set -euo pipefail`, shfmt with tabs (`-i 0 -sr`), shellcheck clean. See `docs/bash/conventions.md`.
+- YAML: Prettier is the formatter; yamllint (`.yamllint`) + ansible-lint must pass. FQCN modules
+  (`ansible.builtin.*`), `changed_when: false` on probes, `failed_when: false` + bucket instead of fail.
+- Checks are read-only on testenv; remediation (if ever) goes in separate files.
+- `docs/go/**` is generated — edit Go doc comments instead, then run `scripts/gen_docs.sh`.
+
+## Gotchas
+
+- Docs before Dec 2026 referenced `monitor/`, `monitor_logic.go`, VirtualBox and AES-GCM. All gone:
+  code is `go/main.go`, provider is libvirt, crypto is NaCl sealed boxes.
+- `go/main.go` on branch 69 hardcodes the monitor/testenv IPs for NTP setup and runs one expensive
+  break unconditionally at startup (debug `ASDF` prints).
+- `go/chaos-agent` is a committed build artifact on branch 69 — don't add more binaries.
+- The `variable` message (e.g. `BrokenFiles,<path>`) is sent by breaks but ignored by the monitor.
+- Expensive time break needs the monitor's `sudo nft` (sudoers drop-in from monitor_script.sh) and
+  the fake NTP server on :9123 redirected from :123.
+- Never run breaks on the host. They are destructive by design (overwrite /boot, /usr/bin).

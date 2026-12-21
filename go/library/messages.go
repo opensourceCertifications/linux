@@ -55,7 +55,7 @@ func SendRawMessage(ip string, port int, message string, encryptionKey string) e
 		return fmt.Errorf("failed to encrypt message: %v", err)
 	}
 
-	addr := fmt.Sprintf("%s:%d", ip, port)
+	addr := net.JoinHostPort(ip, fmt.Sprintf("%d", port))
 	conn, err := net.Dial("tcp", addr)
 	if err != nil {
 		return fmt.Errorf("failed to connect to %s: %v", addr, err)

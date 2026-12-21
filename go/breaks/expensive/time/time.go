@@ -1,29 +1,65 @@
-// A small Go program to add a runtime NTP source to chrony.
+// Description: Expensive break that adds the monitor as a preferred runtime NTP source in chrony
+// (and takes the existing sources offline). The monitor serves skewed time on that source, so
+// testenv's clock drifts. The change is in-memory only and disappears when chronyd restarts.
+// Reports its actions to the monitor over the standard encrypted message channel.
 package main
 
 import (
-	"chaos-agent/library"
 	"bytes"
+	"chaos-agent/library"
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
 
-// Injected by your build step:
-// -X=main.MonitorIP=...
+// Injected at build time by the monitor via -ldflags -X (see compileChaosBinary in go/main.go).
 var (
 	MonitorIP      string
-	MonitorPortStr string // unused
-	EncryptionKey  string // unused
+	MonitorPortStr string
+	MonitorPort    int
+	EncryptionKey  string
+	Token          string
 )
 
 var hostnameRE = regexp.MustCompile(`^[a-zA-Z0-9.-]+$`)
+
+func init() {
+	if MonitorPortStr != "" {
+		p, err := strconv.Atoi(MonitorPortStr)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "invalid MonitorPortStr %q: %v\n", MonitorPortStr, err)
+		} else {
+			MonitorPort = p
+		}
+	}
+	var err error
+	Token, err = library.GenerateToken(16)
+	if err != nil {
+		log.Fatalf("failed to generate token: %v", err)
+	}
+	library.SendMessage(MonitorIP, MonitorPort, "init", Token, Token, EncryptionKey)
+}
+
+func report(status, msg string) {
+	library.SendMessage(MonitorIP, MonitorPort, status, msg, Token, EncryptionKey)
+}
+
+// fail reports the error, then still sends operation_complete so the monitor
+// releases this token immediately instead of waiting for its accept timeout.
+func fail(msg string) {
+	fmt.Fprintln(os.Stderr, "chrony_add_source:", msg)
+	report("error", msg)
+	report("operation_complete", "failed")
+	os.Exit(1)
+}
 
 func validateTarget(s string) error {
 	s = strings.TrimSpace(s)
@@ -50,29 +86,29 @@ func run(ctx context.Context, name string, args ...string) (string, error) {
 
 func main() {
 	if err := validateTarget(MonitorIP); err != nil {
-		fmt.Fprintln(os.Stderr, "chrony_add_source:", err)
-		os.Exit(1)
+		fail(err.Error())
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 
 	// Runtime add: in-memory only, gone after chronyd restart
-	_, _ = run(ctx, "chronyc", "offline")
+	if out, err := run(ctx, "chronyc", "offline"); err != nil {
+		report("chaos_report", fmt.Sprintf("chronyc offline failed (continuing): %v: %s", err, strings.TrimSpace(out)))
+	}
 	out, err := run(ctx, "chronyc", "add", "server", MonitorIP, "iburst", "prefer")
 	if err != nil && !strings.Contains(out, "already present") {
-		cancel()
-		fmt.Fprintf(os.Stderr, "chrony_add_source: chronyc add failed: %v\n%s\n", err, out)
-		os.Exit(1)
+		fail(fmt.Sprintf("chronyc add failed: %v: %s", err, strings.TrimSpace(out)))
 	}
 
-	// Optional: show status for debugging during development
+	msg := fmt.Sprintf("added runtime chrony server %s (prefer); other sources set offline", MonitorIP)
+	fmt.Println("chrony_add_source:", msg)
+	report("chaos_report", msg)
+
+	// Debug aid during development: chrony's view of sources after the change.
 	if out2, err2 := run(ctx, "chronyc", "sources", "-v"); err2 == nil {
-		cancel()
-		fmt.Printf("chrony_add_source: added runtime server %s\n%s\n", MonitorIP, out2)
-		return
+		fmt.Println(out2)
 	}
 
-	cancel()
-	fmt.Printf("chrony_add_source: added runtime server %s\n", MonitorIP)
-	library.SendMessage(MonitorIP, MonitorPort, "operation_complete", "complete", Token, EncryptionKey)
+	report("operation_complete", "complete")
 }

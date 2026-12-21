@@ -299,6 +299,11 @@ func handleConnection(conn net.Conn, pub, priv *[32]byte) bool {
 
 func compileChaosBinary(sourcePath, monitorIP string, port int, encryptionKey string) (string, error) {
 	outputPath := filepath.Join("/tmp", "break_tool")
+	// ldflags is split on spaces by the go tool, so only a plain IP may go into it
+	// (MONITOR_ADDRESS comes from the environment).
+	if net.ParseIP(monitorIP) == nil {
+		return "", fmt.Errorf("refusing to build: monitor address %q is not an IP address", monitorIP)
+	}
 	ldflags := fmt.Sprintf(
 		"-X=main.MonitorIP=%s -X=main.MonitorPortStr=%s -X=main.EncryptionKey=%s",
 		monitorIP, strconv.Itoa(port), encryptionKey,
@@ -327,7 +332,8 @@ func compileChaosBinary(sourcePath, monitorIP string, port int, encryptionKey st
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	// #nosec G204 -- argv validated (source restricted to ./breaks/*.go); explicit tool path; no shell used
+	// #nosec G204 G702 -- argv validated: source restricted to ./breaks/*.go, monitorIP parsed as an IP,
+	// port is an int, key is base64; explicit tool path; no shell used
 	cmd := exec.CommandContext(ctx, goBin, "build", "-o", outputPath, "-ldflags", ldflags, absSrc)
 
 	// Guardrail 3: explicit env (avoid inherited GOFLAGS/-toolexec/etc.)

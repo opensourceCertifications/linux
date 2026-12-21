@@ -1,5 +1,9 @@
 # Check: `verify_restored.yml` — Validate boot files are CLEAN
 
+> **Legacy:** this page describes the pre-#69 design that now lives in `old_ansible/`
+> (the monitor supplies `ansible_vars.yml` / `work_items`). Paths shown as `monitor/ansible/...` mean `old_ansible/...`.
+> Current checks: see [docs/ansible/index.md](../index.md).
+
 This check verifies that previously corrupted **boot‑critical paths** are **CLEAN** again by running
 a read‑only probe script (`/usr/local/bin/bootcheck`) on the testenv. It classifies each target as
 either **restored** or **still corrupted**, and merges results into `/tmp/results.yml`.

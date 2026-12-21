@@ -1,5 +1,9 @@
 # Helper: `library/append_to_results.yml` — merge lists into `/tmp/results.yml`
 
+> **Legacy:** this page describes the pre-#69 design that now lives in `old_ansible/`
+> (the monitor supplies `ansible_vars.yml` / `work_items`). Paths shown as `monitor/ansible/...` mean `old_ansible/...`.
+> Current checks: see [docs/ansible/index.md](../index.md).
+
 This helper consolidates results from **any check** by appending a list of items under a **key** in
 `/tmp/results.yml` on the testenv. It deduplicates entries and writes a nicely formatted mapping.
 

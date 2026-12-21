@@ -1,5 +1,9 @@
 # Variables & Artifacts — `ansible_vars.yml` and `results.yml`
 
+> **Legacy:** this page describes the pre-#69 design that now lives in `old_ansible/`
+> (the monitor supplies `ansible_vars.yml` / `work_items`). Paths shown as `monitor/ansible/...` mean `old_ansible/...`.
+> Current checks: see [docs/ansible/index.md](index.md).
+
 This document explains the two main data files used by the Ansible checks.
 
 ---

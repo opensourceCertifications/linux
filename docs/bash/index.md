@@ -6,9 +6,9 @@ conventions enforced by pre-commit hooks.
 
 **Contents**
 
-- [`boot_checker.md`](sandbox:/mnt/data/docs/bash/boot_checker.md) — authoritative checks for boot-related files on the target VM.
-- [`monitor_script.md`](sandbox:/mnt/data/docs/bash/monitor_script.md) — bootstrap actions run on the *monitor* VM.
-- [`testenv_script.md`](sandbox:/mnt/data/docs/bash/testenv_script.md) — bootstrap actions for the *testenv* VM (if used as a standalone script).
-- [`gen_docs.md`](sandbox:/mnt/data/docs/bash/gen_docs.md) — docs generation via `gomarkdoc` (Go package READMEs).
-- [`ensure_bash_header.md`](sandbox:/mnt/data/docs/bash/ensure_bash_header.md) — pre-commit enforcement of a top‑of‑file “shdoc‑style” header.
-- [`conventions.md`](sandbox:/mnt/data/docs/bash/conventions.md) — shell standards, safety practices, and patterns used throughout.
+- [`boot_checker.md`](boot_checker.md) — authoritative checks for boot-related files on the target VM.
+- [`monitor_script.md`](monitor_script.md) — bootstrap actions run on the *monitor* VM.
+- [`testenv_script.md`](testenv_script.md) — bootstrap actions for the *testenv* VM (if used as a standalone script).
+- [`gen_docs.md`](gen_docs.md) — docs generation via `gomarkdoc` (Go package READMEs).
+- [`ensure_bash_header.md`](ensure_bash_header.md) — pre-commit enforcement of a top‑of‑file “shdoc‑style” header.
+- [`conventions.md`](conventions.md) — shell standards, safety practices, and patterns used throughout.

@@ -10,6 +10,7 @@
     command_integrity_valid: []
     command_integrity_corrupted: []
     command_integrity_errors: []
+    command_integrity_unowned: []
     command_discovered_paths: []
     command_resolved_paths: []
     command_targets: []
@@ -85,6 +86,7 @@
     command_integrity_valid: "{{ command_integrity_valid | unique }}"
     command_integrity_corrupted: "{{ command_integrity_corrupted | unique }}"
     command_integrity_errors: "{{ command_integrity_errors | unique }}"
+    command_integrity_unowned: "{{ command_integrity_unowned | unique }}"
 
 - name: Show command integrity summary
   ansible.builtin.debug:
@@ -93,6 +95,7 @@
       - "Valid: {{ command_integrity_valid | length }}"
       - "Corrupted: {{ command_integrity_corrupted | length }}"
       - "Probe errors: {{ command_integrity_errors | length }}"
+      - "Not owned by any package (informational): {{ command_integrity_unowned | length }}"
 
 - name: Write command integrity check summary to results
   ansible.builtin.include_tasks: "{{ playbook_dir }}/library/write_check_summary.yml"
@@ -114,6 +117,10 @@
         | combine(
             {'errors': command_integrity_errors}
             if (command_integrity_errors | length) > 0 else {}
+          )
+        | combine(
+            {'unowned': command_integrity_unowned}
+            if (command_integrity_unowned | length) > 0 else {}
           )
       }}
 

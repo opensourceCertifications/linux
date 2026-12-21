@@ -1,68 +1,41 @@
-# Runbook — Operating the Ansible checks
-
-This runbook shows how to execute the checks, limit scope, and debug issues.
-
----
+# Runbook: operating the Ansible checks
 
 ## Quick start
 
-From the repo root on the **host**:
+From the repo root on the host:
 
 ```bash
-vagrant ssh monitor -c 'cd /vagrant/monitor/ansible && ansible-playbook checks.yml'
+vagrant ssh monitor -c 'cd /vagrant/ansible && ansible-playbook checks.yml'
+cat ansible/results/testenv-results.yml
 ```
 
-Prereqs:
-- VMs are up (`vagrant up`).
-- The monitor VM has `TESTENV_ADDRESS` and `MONITOR_ADDRESS` exported (your provisioning already does this).
-- SSH from monitor → testenv works as root (or use `become: true` in plays).
+Prerequisites:
+- Both VMs are up (`vagrant up`).
+- `MONITOR_ADDRESS` is exported on monitor (from `/etc/environment`, set by provisioning).
+- `ssh testenv true` works from monitor (root via the `testenv` alias).
 
----
+## Run a single check
 
-## Fetch artifacts
+Play 2 includes every top-level `ansible/checks/*.yml`. To run one:
 
-After a run, results land in your repo as:
+- Temporarily move the others out of `ansible/checks/`, **or**
+- add `when: (item | basename) == '<name>_check.yml'` to the include task in `checks.yml` Play 2.
 
-```
-monitor/ansible/results.yml
-```
+Revert afterwards. `-vvv` shows module output.
 
-The authoritative remote file during the run is `/tmp/results.yml` on testenv.
+## Strict mode
 
----
-
-## Run a **single** check for debugging
-
-Two common options:
-
-1. **Temporarily narrow discovery** in `checks.yml` (Play 1) to a single file pattern, e.g.:
-
-```yaml
-query('ansible.builtin.fileglob', playbook_dir ~ '/checks/verify_restored.yml')
-```
-
-2. **Use a `when:` guard** inside the include loop in Play 2 to match a specific basename:
-
-```yaml
-when: (item | basename) == 'verify_restored.yml'
-```
-
-Revert once done.
-
----
+`bootloader_policy.yml` and `command_integrity_policy.yml` have `<name>_strict_mode: false` (report only). Set it to `true` (or pass
+`-e <name>_strict_mode=true`) to make the play fail when that check finds violations.
 
 ## Common problems
 
-- **“bootcheck not found”** — ensure Play 0 copied it to `/usr/local/bin/bootcheck` with mode `0755`.
-- **“command not found: lsinitrd”** — ensure `dracut` is present (Play 0 installs it).
-- **Permission denied** — if not connecting as root, add `become: true` and ensure sudoers allow the required tasks.
-- **Check produced no output** — make sure the vars file you expect is present on testenv
-  (`/tmp/ansible_vars.yml`) and contains the key used by the check.
-
----
-
-## Extending
-
-- See the authoring guide and skeleton in [`checks/_template.md`](checks/_template.md).
-- Keep validation and remediation **separate** to preserve safety and clarity.
-- Prefer read‑only probes; avoid shells (`shell:`) unless necessary (use `command:`/`stat:` etc.).
+- **`MONITOR_ADDRESS environment variable must be set`**: you're in a shell that didn't load
+  `/etc/environment`. Log in again or `export MONITOR_ADDRESS=192.168.56.10`.
+- **`command not found: lsinitrd` / `grub2-editenv`**: Play 1 installs `dracut` and `grub2-tools`. Check that
+  testenv can reach its repos.
+- **command_integrity is slow**: tune `command_integrity_parallel_workers` and
+  `command_integrity_executables_only` in `ansible/vars/command_integrity_policy.yml`.
+- **time_sync FAIL on a clean box**: chrony may not have synced yet after boot. Wait, or check
+  `chronyc tracking`.
+- **Permission denied**: the checks expect root. With a non-root SSH user, add `become: true`.

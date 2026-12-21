@@ -3,6 +3,8 @@
 *.tfstate.*
 terraform.tfstate
 terraform.tfstate.*
+plans/
+ssh_key_install.loging
 
 tfplan
 
