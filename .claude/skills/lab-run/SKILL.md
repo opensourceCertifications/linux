@@ -31,21 +31,20 @@ vagrant ssh monitor -c 'cd /vagrant/go && go run .'
 ```
 Must run from `/vagrant/go` (the build guardrail requires `./breaks/...`). It loops forever; on branch 69
 it runs one expensive break immediately, then cheap breaks every 60–120 s. It also starts the fake NTP
-server (:9123) and nft redirect, which are torn down on clean exit only. After a Ctrl-C/kill, check
+server (:9123) and nft redirect; Ctrl-C tears them down. Only after a hard kill (or a second Ctrl-C) check
 `sudo nft list tables` on monitor and delete `ip ntp_nat` if it was left behind.
 
 Output to watch: `🎯 Selected test script`, `🚀 Init`, `🐛 Chaos Report`, `Operation_complete`, and
 `⏰ No messages received in 30 seconds` (a break that never sent `operation_complete`, or failed to build).
 
-## Run one specific break (debugging)
+## Run one specific break
 
-`main.go` has no flag for this. Simplest options:
-1. Temporarily move the other break dirs out of the tier being tested, or
-2. Build and run it by hand with a dummy receiver (reports will fail to send, which is fine for observing effects):
 ```bash
-vagrant ssh monitor -c 'cd /vagrant/go && CGO_ENABLED=0 go build -o /tmp/b ./breaks/cheap/<name>/ && scp /tmp/b testenv:/tmp/b && ssh testenv /tmp/b'
+vagrant ssh monitor -c 'cd /vagrant/go && go run . -break cheap/file_swap'   # runs once, then exits
 ```
-Revert any temporary changes to `main.go` / directory layout afterwards and tell the user.
+Names are `<cheap|expensive>/<dir>`; a bad name prints the list of available breaks. The fake NTP server and
+nft redirect are still set up (so `-break expensive/time` works) and removed on exit.
+Ctrl-C now cleans up too (second Ctrl-C force-quits).
 
 ## Run the checks
 
@@ -67,7 +66,7 @@ Debug one check: temporarily move other `ansible/checks/*_check.yml` aside, or r
 
 Breaks are destructive (e.g. corrupted `/boot/vmlinuz-*` means the next reboot fails). Options, least to most drastic:
 repair by hand (`dnf reinstall <pkg>`, `chronyc online`, restart chronyd), restore a libvirt snapshot
-(`vagrant halt testenv && vagrant snapshot restore testenv clean`; snapshots **must** be taken/restored
+(`vagrant halt testenv && vagrant snapshot restore testenv clean && vagrant up testenv`; restore leaves it shut off, and the monitor then gets "No route to host"; snapshots **must** be taken/restored
 with the VM halted because virtiofs blocks live snapshots; a `clean` testenv snapshot exists as of 2026-12-21), or `vagrant destroy -f testenv && vagrant up testenv`.
 After recreating testenv, refresh monitor's host key:
 `ssh-keygen -R 192.168.56.11 && ssh-keyscan -H 192.168.56.11 >> ~/.ssh/known_hosts` (on monitor).

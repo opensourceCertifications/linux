@@ -6,7 +6,6 @@ package main
 
 import (
 	"bytes"
-	"chaos-agent/library"
 	"context"
 	"errors"
 	"fmt"
@@ -18,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"chaos-agent/library"
 )
 
 // Injected at build time by the monitor via -ldflags -X (see compileChaosBinary in go/main.go).

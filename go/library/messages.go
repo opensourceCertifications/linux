@@ -1,7 +1,6 @@
 package library
 
 import (
-	datatypes "chaos-agent/library/types"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
@@ -13,13 +12,15 @@ import (
 	"net/url"
 	"strings"
 
+	datatypes "chaos-agent/library/types"
+
 	"golang.org/x/crypto/nacl/box"
 )
 
 // EncryptMessage encrypts the message using the receiver's NaCl box PUBLIC key (base64).
 // NOTE: encryptionKey is now expected to be base64(pubKey[32]).
 // The receiver must decrypt with box.OpenAnonymous using its keypair.
-func EncryptMessage(message string, encryptionKey string) ([]byte, error) {
+func EncryptMessage(message, encryptionKey string) ([]byte, error) {
 	pubKeyB64 := encryptionKey
 
 	if strings.Contains(pubKeyB64, "%") {
@@ -49,7 +50,7 @@ func EncryptMessage(message string, encryptionKey string) ([]byte, error) {
 }
 
 // SendRawMessage sends an encrypted message to the specified IP and port using a TCP connection
-func SendRawMessage(ip string, port int, message string, encryptionKey string) error {
+func SendRawMessage(ip string, port int, message, encryptionKey string) error {
 	encryptedMessage, err := EncryptMessage(message, encryptionKey)
 	if err != nil {
 		return fmt.Errorf("failed to encrypt message: %v", err)
@@ -96,7 +97,7 @@ func GenerateToken(nBytes int) (string, error) {
 }
 
 // SendMessage prepares and sends a structured message to the monitoring server
-func SendMessage(ip string, port int, status string, message string, token string, encryptionKey string) {
+func SendMessage(ip string, port int, status, message, token, encryptionKey string) {
 	msg := datatypes.ChaosMessage{
 		Status:  status,
 		Message: message,

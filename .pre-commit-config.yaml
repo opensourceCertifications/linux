@@ -73,7 +73,7 @@ repos:
         language: system
         entry: bash -c './node_modules/.bin/prettier --parser=yaml --write "$@"' --
         files: '\.(yml|yaml)$'
-        exclude: '^monitor/ansible/(ansible_vars\.yml|results\.yml)$'
+        exclude: "^ansible/results/"
         pass_filenames: true
 
   - repo: https://github.com/rubocop/rubocop

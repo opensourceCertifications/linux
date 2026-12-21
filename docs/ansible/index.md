@@ -29,9 +29,6 @@ ansible/
 └── results/                            # fetched results (gitignored)
 ```
 
-The previous design (the monitor writes `ansible_vars.yml` / `work_items`, and checks verify only those paths)
-is kept in `old_ansible/` for reference.
-
 ## Flow (`checks.yml`)
 
 | Play | Hosts     | What it does                                                                                          |

@@ -30,7 +30,6 @@ go/                      Go module "chaos-agent" (go 1.24, toolchain 1.24.5)
   library/ssh/           GenerateKeys (NaCl box keypair, base64)
   library/types/         ChaosMessage, FileMeta
   library/monitor/       monitor-only: fake NTP server + nftables redirect (needs sudo nft)
-  old/                   legacy separate module — ignore; not built, not linted
 ansible/                 post-session checks (branch 69 layout)
   checks.yml             entrypoint: Play0 bootstrap → Play1 init /tmp/results.yml →
                          Play2 include every checks/*.yml → Play3 fetch to ansible/results/
@@ -38,7 +37,6 @@ ansible/                 post-session checks (branch 69 layout)
   checks/<x>/            sub-task files for that check (not auto-included)
   vars/<x>_policy.yml    per-check policy, loaded by the check via include_vars
   library/write_check_summary.yml   writes {check_name: {status, checked, ...}} into results
-old_ansible/             pre-69 work_items design; reference only
 scripts/                 monitor_script.sh (VM provisioning), gen_docs.sh, ensure_bash_header.sh
 docs/                    hand-written docs + gomarkdoc output under docs/go/ (generated)
 Vagrantfile              libvirt, virtiofs mounts: repo → /vagrant, ./transfer → /vagrant_transfer
@@ -65,7 +63,7 @@ Vagrantfile              libvirt, virtiofs mounts: repo → /vagrant, ./transfer
 - `init()`: parse `MonitorPortStr` → `MonitorPort`, `Token = library.GenerateToken(16)`, send `init` (message = token).
 - Report with `library.SendMessage(MonitorIP, MonitorPort, status, msg, Token, EncryptionKey)`.
   Statuses: `init`, `chaos_report`, `error` (both appended to `/tmp/chaos_reports.log` on monitor),
-  `general`, `variable` (currently a no-op on the monitor), `operation_complete`.
+  `general`, `operation_complete`. (The old `variable`/`BrokenFiles` message is gone: checks find state themselves.)
 - **Always** send `operation_complete` on every exit path, including failures; otherwise the monitor waits for the 30 s timeout.
 - Use `crypto/rand` only (gosec + repo convention); never `math/rand`.
 - Must not break the lab itself: SSH from monitor (root key auth), the message channel, the denylist in
@@ -87,7 +85,8 @@ pre-commit run --all-files
 
 # Lab
 vagrant up                                                     # libvirt provider
-vagrant ssh monitor -c 'cd /vagrant/go && go run .'            # orchestrator (loops forever)
+vagrant ssh monitor -c 'cd /vagrant/go && go run .'            # orchestrator (loops forever; Ctrl-C cleans up)
+vagrant ssh monitor -c 'cd /vagrant/go && go run . -break cheap/file_swap'   # run one break once, then exit
 vagrant ssh monitor -c 'cd /vagrant/ansible && ansible-playbook checks.yml'
 ```
 
@@ -110,8 +109,7 @@ vagrant ssh monitor -c 'cd /vagrant/ansible && ansible-playbook checks.yml'
   code is `go/main.go`, provider is libvirt, crypto is NaCl sealed boxes.
 - `go/main.go` on branch 69 hardcodes the monitor/testenv IPs for NTP setup and runs one expensive
   break unconditionally at startup (debug `ASDF` prints).
-- `go/chaos-agent` is a committed build artifact on branch 69 — don't add more binaries.
-- The `variable` message (e.g. `BrokenFiles,<path>`) is sent by breaks but ignored by the monitor.
+- `go build` inside `go/` writes a `go/chaos-agent` binary (gitignored). Never commit build outputs.
 - Expensive time break needs the monitor's `sudo nft` (sudoers drop-in from monitor_script.sh) and
   the fake NTP server on :9123 redirected from :123.
 - Never run breaks on the host. They are destructive by design (overwrite /boot, /usr/bin).

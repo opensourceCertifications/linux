@@ -18,7 +18,7 @@
     set -euo pipefail
 
     check_one() {
-      local target="$1" out rc line flags
+      local target="$1" out rc line flags real l
       set +e
       out="$(rpm -Vf -- "$target" 2>&1)"
       rc=$?
@@ -33,7 +33,17 @@
         return
       fi
 
-      line="$(awk -v t="$target" '$NF == t' <<< "$out")"
+      # Find the rpm -V line for this file itself. Compare resolved paths: rpm may list the file
+      # under /sbin or /bin (symlinks to /usr/sbin, /usr/bin), e.g. /sbin/mount.nfs.
+      real="$(readlink -f -- "$target")"
+      line=""
+      while IFS= read -r l; do
+        [[ -n "$l" ]] || continue
+        if [[ "$(readlink -f -- "${l##* }" 2>/dev/null)" == "$real" ]]; then
+          line="$l"
+          break
+        fi
+      done <<< "$out"
       flags="${line%% *}"
       if [[ -n "$line" && -n "${flags//[.T]/}" ]]; then
         printf 'CORRUPTED:%s\n' "$target"

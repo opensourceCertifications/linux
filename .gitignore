@@ -1,31 +1,19 @@
-# Ignore Terraform state files
-*.tfstate
-*.tfstate.*
-terraform.tfstate
-terraform.tfstate.*
+# Local working notes (not shared)
 plans/
+
+# Vagrant / VM state
+.vagrant/
 ssh_key_install.loging
 
-tfplan
-
-.terraform.lock.hcl
-
-.terraform/
-.ansible /
-monitor/ansible/ansible_vars.yml
-monitor/ansible/results.yml
-
-.vagrant/
-
-*.log
-
-.cache
-
-.bash_history
-
-node_modules/
-
-ansible_vars_work_items.yml
-monitor/ansible/ansible_vars_work_items.yml
-
+# Ansible: local collections cache and fetched check results (ansible/results/)
+.ansible/
 results/
+
+# Build outputs (`go build` in go/ names the binary after the module)
+/go/chaos-agent
+
+# Tooling
+node_modules/
+.cache
+.bash_history
+*.log

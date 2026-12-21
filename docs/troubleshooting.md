@@ -4,7 +4,6 @@
 
 - The module root is `go/` (module `chaos-agent`). Run `go` and `golangci-lint` from there.
   From the repo root you get _"directory prefix . does not contain modules"_.
-  `go/old/` is a separate legacy module and is not built.
 
 ## "refusing to build untrusted source path"
 
@@ -28,6 +27,8 @@
 
 ## SSH from monitor to testenv fails
 
+- `No route to host`: testenv is probably shut off (e.g. after `vagrant snapshot restore`). Run `vagrant up testenv`.
+
 - After recreating testenv, its host key has changed (StrictHostKeyChecking is on). On monitor:
   `ssh-keygen -R 192.168.56.11 && ssh-keyscan -H 192.168.56.11 >> ~/.ssh/known_hosts`
 - The key is installed for **root** on testenv. Check `/root/.ssh/authorized_keys` there.
@@ -43,7 +44,8 @@
 
 ## NTP redirect left behind / `sudo nft` prompts for a password
 
-- The nft table `ip ntp_nat` is removed only on clean exit of the monitor. Clean up with
+- The nft table `ip ntp_nat` is removed when the monitor exits or is stopped with Ctrl-C. Only after a hard kill
+  (or a second Ctrl-C) can it be left behind. Clean up with
   `sudo nft delete table ip ntp_nat`.
 - The passwordless rule comes from `/etc/sudoers.d/91-vagrant-nft` (written by `scripts/monitor_script.sh`).
 

@@ -2,7 +2,6 @@
 package main
 
 import (
-	"chaos-agent/library"
 	"crypto/rand"
 	"fmt"
 	"log"
@@ -10,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+
+	"chaos-agent/library"
 )
 
 var (
@@ -83,6 +84,5 @@ func main() {
 		log.Fatalf("❌ error: %v", err)
 	}
 	library.SendMessage(MonitorIP, MonitorPort, "chaos_report", fmt.Sprintf("corrupted kernel file %s", file), Token, EncryptionKey)
-	library.SendMessage(MonitorIP, MonitorPort, "variable", fmt.Sprintf("BrokenFiles,%s", file), Token, EncryptionKey)
 	library.SendMessage(MonitorIP, MonitorPort, "operation_complete", "complete", Token, EncryptionKey)
 }

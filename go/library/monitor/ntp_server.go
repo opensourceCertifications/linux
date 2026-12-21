@@ -11,7 +11,7 @@ import (
 
 const ntpEpochOffset = 2208988800
 
-func ntpTimestamp(t time.Time, offset time.Duration) (sec uint32, frac uint32) {
+func ntpTimestamp(t time.Time, offset time.Duration) (sec, frac uint32) {
 	tt := t.Add(offset)
 
 	unixSec := tt.Unix()
@@ -97,7 +97,7 @@ func ServeFakeNTP(ctx context.Context, listenAddr string, offset time.Duration) 
 
 		binary.BigEndian.PutUint32(resp[4:8], 0)
 		binary.BigEndian.PutUint32(resp[8:12], 0)
-		copy(resp[12:16], []byte("LOCL"))
+		copy(resp[12:16], "LOCL")
 
 		now := time.Now()
 

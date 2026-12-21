@@ -6,7 +6,6 @@ conventions enforced by pre-commit hooks.
 
 **Contents**
 
-- [`boot_checker.md`](boot_checker.md) — authoritative checks for boot-related files on the target VM.
 - [`monitor_script.md`](monitor_script.md) — bootstrap actions run on the *monitor* VM.
 - [`testenv_script.md`](testenv_script.md) — bootstrap actions for the *testenv* VM (if used as a standalone script).
 - [`gen_docs.md`](gen_docs.md) — docs generation via `gomarkdoc` (Go package READMEs).

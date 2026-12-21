@@ -11,7 +11,7 @@ Package monitor implements functions to set up nftables rules
 ## Index
 
 - [func ServeFakeNTP\(ctx context.Context, listenAddr string, offset time.Duration\) error](<#ServeFakeNTP>)
-- [func SetupNTPRedirect\(ctx context.Context, monitorIP string, clientIP string, fakePort int\) error](<#SetupNTPRedirect>)
+- [func SetupNTPRedirect\(ctx context.Context, monitorIP, clientIP string, fakePort int\) error](<#SetupNTPRedirect>)
 - [func TeardownNTPRedirect\(ctx context.Context\) error](<#TeardownNTPRedirect>)
 
 
@@ -28,7 +28,7 @@ ServeFakeNTP serves a fake NTP server on listenAddr \(e.g., ":123"\) that
 ## func [SetupNTPRedirect](<https://github.com/opensourceCertifications/linux/blob/main/go/library/monitor/ntp.go#L104>)
 
 ```go
-func SetupNTPRedirect(ctx context.Context, monitorIP string, clientIP string, fakePort int) error
+func SetupNTPRedirect(ctx context.Context, monitorIP, clientIP string, fakePort int) error
 ```
 
 SetupNTPRedirect installs nft rules on the monitor VM so that NTP queries to :123/udp are redirected to fakePort \(e.g. 9123\), and replies are SNAT'd back to source port 123.

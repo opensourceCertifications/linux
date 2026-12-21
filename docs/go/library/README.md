@@ -16,11 +16,11 @@ Package library provides utility functions for file selection. It includes funct
 
 - [func CorruptFile\(path string, percent int\) \(retErr error\)](<#CorruptFile>)
 - [func CyclicJumble\(paths \[\]string\) error](<#CyclicJumble>)
-- [func EncryptMessage\(message string, encryptionKey string\) \(\[\]byte, error\)](<#EncryptMessage>)
+- [func EncryptMessage\(message, encryptionKey string\) \(\[\]byte, error\)](<#EncryptMessage>)
 - [func GenerateToken\(nBytes int\) \(string, error\)](<#GenerateToken>)
 - [func PickRandomBinaries\(\) \(\[\]string, error\)](<#PickRandomBinaries>)
-- [func SendMessage\(ip string, port int, status string, message string, token string, encryptionKey string\)](<#SendMessage>)
-- [func SendRawMessage\(ip string, port int, message string, encryptionKey string\) error](<#SendRawMessage>)
+- [func SendMessage\(ip string, port int, status, message, token, encryptionKey string\)](<#SendMessage>)
+- [func SendRawMessage\(ip string, port int, message, encryptionKey string\) error](<#SendRawMessage>)
 
 
 <a name="CorruptFile"></a>
@@ -45,7 +45,7 @@ Implementation notes:
 - Restores mtime \(atime best\-effort via mtime for portability\).
 
 <a name="CyclicJumble"></a>
-## func [CyclicJumble](<https://github.com/opensourceCertifications/linux/blob/main/go/library/file_jumble.go#L25>)
+## func [CyclicJumble](<https://github.com/opensourceCertifications/linux/blob/main/go/library/file_jumble.go#L26>)
 
 ```go
 func CyclicJumble(paths []string) error
@@ -54,16 +54,16 @@ func CyclicJumble(paths []string) error
 CyclicJumble takes absolute file paths, filters to real regular files via validatePaths, shuffles them using crypto/rand, then performs a cycle so that paths\[i\]’s content becomes paths\[\(i\+1\)%n\], while preserving each destination’s original metadata.
 
 <a name="EncryptMessage"></a>
-## func [EncryptMessage](<https://github.com/opensourceCertifications/linux/blob/main/go/library/messages.go#L22>)
+## func [EncryptMessage](<https://github.com/opensourceCertifications/linux/blob/main/go/library/messages.go#L23>)
 
 ```go
-func EncryptMessage(message string, encryptionKey string) ([]byte, error)
+func EncryptMessage(message, encryptionKey string) ([]byte, error)
 ```
 
 EncryptMessage encrypts the message using the receiver's NaCl box PUBLIC key \(base64\). NOTE: encryptionKey is now expected to be base64\(pubKey\[32\]\). The receiver must decrypt with box.OpenAnonymous using its keypair.
 
 <a name="GenerateToken"></a>
-## func [GenerateToken](<https://github.com/opensourceCertifications/linux/blob/main/go/library/messages.go#L89>)
+## func [GenerateToken](<https://github.com/opensourceCertifications/linux/blob/main/go/library/messages.go#L90>)
 
 ```go
 func GenerateToken(nBytes int) (string, error)
@@ -72,28 +72,28 @@ func GenerateToken(nBytes int) (string, error)
 GenerateToken creates a random hexadecimal token of specified byte length
 
 <a name="PickRandomBinaries"></a>
-## func [PickRandomBinaries](<https://github.com/opensourceCertifications/linux/blob/main/go/library/file_selector.go#L165>)
+## func [PickRandomBinaries](<https://github.com/opensourceCertifications/linux/blob/main/go/library/file_selector.go#L464>)
 
 ```go
 func PickRandomBinaries() ([]string, error)
 ```
 
-PickRandomBinaries selects between 15 and 20 unique binary file paths
+PickRandomBinaries selects between 15 and 20 unique executable files reachable from /usr/bin, /usr/sbin, /sbin and /bin, returned as canonical paths \(symlinks resolved, hard links collapsed\). Lab infrastructure \(loader, glibc, SSH, PAM, console login, sudo\) is never returned. Skipped entries are logged to stderr.
 
 <a name="SendMessage"></a>
-## func [SendMessage](<https://github.com/opensourceCertifications/linux/blob/main/go/library/messages.go#L99>)
+## func [SendMessage](<https://github.com/opensourceCertifications/linux/blob/main/go/library/messages.go#L100>)
 
 ```go
-func SendMessage(ip string, port int, status string, message string, token string, encryptionKey string)
+func SendMessage(ip string, port int, status, message, token, encryptionKey string)
 ```
 
 SendMessage prepares and sends a structured message to the monitoring server
 
 <a name="SendRawMessage"></a>
-## func [SendRawMessage](<https://github.com/opensourceCertifications/linux/blob/main/go/library/messages.go#L52>)
+## func [SendRawMessage](<https://github.com/opensourceCertifications/linux/blob/main/go/library/messages.go#L53>)
 
 ```go
-func SendRawMessage(ip string, port int, message string, encryptionKey string) error
+func SendRawMessage(ip string, port int, message, encryptionKey string) error
 ```
 
 SendRawMessage sends an encrypted message to the specified IP and port using a TCP connection

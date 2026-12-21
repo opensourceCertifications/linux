@@ -18,9 +18,6 @@
 - [docs/ansible/index.md](docs/ansible/index.md): current check design and layout
 - [docs/ansible/runbook.md](docs/ansible/runbook.md): running and debugging checks
 - [docs/ansible/checks/_template.md](docs/ansible/checks/_template.md): skeleton for a new check
-- Legacy (`old_ansible/`): [vars_and_artifacts.md](docs/ansible/vars_and_artifacts.md),
-  [checks/verify_restored.md](docs/ansible/checks/verify_restored.md),
-  [library/append_to_results.md](docs/ansible/library/append_to_results.md)
 
 ## Shell scripts
 - [docs/bash/index.md](docs/bash/index.md): index of script docs

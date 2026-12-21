@@ -5,7 +5,6 @@ package library
 
 import (
 	"bytes"
-	datatypes "chaos-agent/library/types"
 	cryptorand "crypto/rand"
 	"errors"
 	"fmt"
@@ -15,6 +14,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	datatypes "chaos-agent/library/types"
 
 	"golang.org/x/sys/unix"
 )
@@ -56,7 +57,8 @@ func CyclicJumble(paths []string) error {
 	for i := 0; i < n; i++ {
 		src := paths[i]
 		dst := paths[(i+1)%n]
-		if err := writeOverWithMeta(staged[src], dst, destMeta[dst]); err != nil {
+		meta := destMeta[dst]
+		if err := writeOverWithMeta(staged[src], dst, &meta); err != nil {
 			return fmt.Errorf("apply to %s: %w", dst, err)
 		}
 	}
@@ -127,10 +129,10 @@ func captureMeta(path string) (datatypes.FileMeta, error) {
 
 // stageAll creates temp copies of each source file’s content.
 // Returns a map[srcPath]tmpCopy and a cleanup func.
-func stageAll(paths []string) (map[string]string, func(), error) {
-	out := make(map[string]string, len(paths))
-	cleanup := func() {
-		for _, t := range out {
+func stageAll(paths []string) (staged map[string]string, cleanup func(), err error) {
+	staged = make(map[string]string, len(paths))
+	cleanup = func() {
+		for _, t := range staged {
 			_ = os.Remove(t)
 		}
 	}
@@ -140,9 +142,9 @@ func stageAll(paths []string) (map[string]string, func(), error) {
 			cleanup()
 			return nil, func() {}, fmt.Errorf("stage copy %s: %w", src, err)
 		}
-		out[src] = tmp
+		staged[src] = tmp
 	}
-	return out, cleanup, nil
+	return staged, cleanup, nil
 }
 
 // stageCopy copies src into a temp file in the same directory (same filesystem).
@@ -183,7 +185,6 @@ func copyPathToFile(srcPath string, dst *os.File) (err error) {
 	if err != nil {
 		return err
 	}
-	// defer src.Close()
 	defer func() {
 		if closeErr := src.Close(); closeErr != nil {
 			err = errors.Join(err, fmt.Errorf("closing temp %q: %w", srcPath, closeErr))
@@ -194,7 +195,7 @@ func copyPathToFile(srcPath string, dst *os.File) (err error) {
 }
 
 // writeOverWithMeta writes stagedSrc content into dest, applying meta before/after.
-func writeOverWithMeta(stagedSrc, dest string, meta datatypes.FileMeta) error {
+func writeOverWithMeta(stagedSrc, dest string, meta *datatypes.FileMeta) error {
 	dir := filepath.Dir(dest)
 	tmp, err := os.CreateTemp(dir, ".jumble-dst-*")
 	if err != nil {
@@ -231,7 +232,7 @@ func writeOverWithMeta(stagedSrc, dest string, meta datatypes.FileMeta) error {
 	return nil
 }
 
-func applyPreMeta(path string, meta datatypes.FileMeta) error {
+func applyPreMeta(path string, meta *datatypes.FileMeta) error {
 	// Ownership (ignore EPERM/EACCES so non-root still works best-effort)
 	if err := os.Chown(path, meta.UID, meta.GID); err != nil {
 		if !errors.Is(err, unix.EPERM) && !errors.Is(err, unix.EACCES) {
@@ -252,7 +253,7 @@ func applyPreMeta(path string, meta datatypes.FileMeta) error {
 	return nil
 }
 
-func applyPostMeta(path string, meta datatypes.FileMeta) error {
+func applyPostMeta(path string, meta *datatypes.FileMeta) error {
 	return os.Chtimes(path, meta.Atime, meta.Mtime)
 }
 

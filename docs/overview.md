@@ -14,7 +14,7 @@ Both VMs are AlmaLinux 9 (`almalinux/9`), 2 vCPU / 2 GiB, provisioned by Vagrant
 Monitor → testenv access goes through `~vagrant/.ssh/config` on monitor (host alias `testenv`,
 `User root`, ed25519 key, strict host-key checking).
 
-Provisioning also exports `MONITOR_ADDRESS`, `TESTENV_ADDRESS` and `ANSIBLE_VARS_PATH` via
+Provisioning also exports `MONITOR_ADDRESS` and `TESTENV_ADDRESS` via
 `/etc/environment`, installs Go 1.24.5 and Ansible (user-site), and grants
 `vagrant ALL=(ALL) NOPASSWD: /usr/sbin/nft` for the NTP redirect.
 
@@ -56,7 +56,6 @@ Frames over 4 MiB are rejected. The JSON is `ChaosMessage{status, message, token
 | `init`               | registers `token` as active                                            |
 | `chaos_report`, `error` | prints, and appends the JSON to `/tmp/chaos_reports.log` on monitor |
 | `general`            | prints                                                                 |
-| `variable`           | ignored (placeholder; breaks send e.g. `BrokenFiles,<path>`)          |
 | `operation_complete` | removes `token`; when no tokens remain, the listener exits            |
 
 Encryption is one-way: only the monitor holds the private key, and breaks only hold the public key.

@@ -47,7 +47,14 @@ cd /vagrant/go
 go run .                 # or: go build -o /tmp/monitor . && /tmp/monitor
 ```
 
+To run one particular break once and exit (handy when writing or testing a break):
+
+```bash
+go run . -break cheap/file_swap      # names: <cheap|expensive>/<dir>; a bad name lists them all
+```
+
 Run it from `/vagrant/go`, because the build step only accepts sources under `./breaks/`.
+Ctrl-C stops it cleanly, removing the NTP firewall rules (press it twice to force quit).
 It runs until you stop it. Chaos reports are appended to `/tmp/chaos_reports.log`.
 
 ## Run the checks (on monitor)
@@ -77,8 +84,8 @@ with virtiofs shared folders:
 
 ```bash
 vagrant halt testenv && vagrant snapshot save testenv clean      # once, on a fresh testenv
-vagrant halt testenv && vagrant snapshot restore testenv clean   # each time you want to reset
-vagrant up testenv                                               # if restore didn't boot it
+vagrant halt testenv && vagrant snapshot restore testenv clean && vagrant up testenv   # each reset
+# (restore leaves the VM shut off; without `vagrant up` the monitor gets "No route to host")
 ```
 
 To rebuild it instead: `vagrant destroy -f testenv && vagrant up testenv`. If you rebuild it, refresh the monitor's host key (see
