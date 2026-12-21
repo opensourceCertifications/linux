@@ -6,7 +6,7 @@
 import "chaos-agent/breaks/expensive/time"
 ```
 
-A small Go program to add a runtime NTP source to chrony.
+Description: Expensive break that adds the monitor as a preferred runtime NTP source in chrony \(and takes the existing sources offline\). The monitor serves skewed time on that source, so testenv's clock drifts. The change is in\-memory only and disappears when chronyd restarts. Reports its actions to the monitor over the standard encrypted message channel.
 
 ## Index
 
@@ -15,13 +15,15 @@ A small Go program to add a runtime NTP source to chrony.
 
 ## Variables
 
-<a name="MonitorIP"></a>Injected by your build step: \-X=main.MonitorIP=...
+<a name="MonitorIP"></a>Injected at build time by the monitor via \-ldflags \-X \(see compileChaosBinary in go/main.go\).
 
 ```go
 var (
     MonitorIP      string
-    MonitorPortStr string // unused
-    EncryptionKey  string // unused
+    MonitorPortStr string
+    MonitorPort    int
+    EncryptionKey  string
+    Token          string
 )
 ```
 

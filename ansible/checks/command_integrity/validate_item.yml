@@ -1,0 +1,7 @@
+---
+# Sequential mode: classify one target with the same logic as parallel mode.
+- name: Classify {{ cmd_item }}
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/checks/command_integrity/validate_parallel.yml"
+  vars:
+    cmd_batch: ["{{ cmd_item }}"]
+    cmd_workers: 1

@@ -1,109 +1,70 @@
-# Ansible Checks & Playbooks — Overview
+# Ansible checks: overview
 
-This folder documents the **Ansible side** of the project: how the monitor orchestrates checks
-against the test environment, where results are stored, and how to extend the system with new
-checks.
+The checks run **after** a chaos session. They decide whether testenv has been returned to a
+healthy, production-like state. They run from the monitor against testenv as root (through the
+`testenv` alias in `~/.ssh/config`).
 
-> **Context**: The monitor VM runs Ansible against a test VM (the *testenv*). Your Go monitor may
-> corrupt boot‑related files remotely; Ansible **verifies** them and buckets results into
-> `restored_files` and `corrupted_files`. All results are aggregated on the testenv at
-> `/tmp/results.yml` and fetched back to your repo as `monitor/ansible/results.yml`.
+Design rule (issue #69): checks **find the current state themselves**. They do not receive a list of
+broken files from the monitor. They check everything in their area, so a candidate who "fixes" the
+wrong thing or breaks something else is caught too.
 
----
+## Layout
 
-## Files & layout
-
-```
-monitor/ansible/
-├─ ansible_vars.yml                 # Input vars produced by the Go monitor (e.g., corruptedBootFiles)
-├─ checks.yml                       # Orchestration entrypoint: discover checks, run them, fetch results
-├─ checks/
-│  └─ verify_restored.yml           # A check: probes boot paths and buckets into restored/corrupted
-├─ library/
-│  ├─ append_to_results.yml         # Helper: merge a list into /tmp/results.yml under a given key
-│  └─ boot_checker.sh               # Probe script installed on testenv (read‑only checks)
-└─ results.yml                      # Fetched artifact: copy of /tmp/results.yml after a run
-```
-
-- **Per‑check docs** now live under [`checks/`](checks/) to keep this overview lean.
-  - See: [`verify_restored.md`](checks/verify_restored.md)
-- Helper docs live under [`library/`](library/).
-  - See: [`append_to_results.md`](library/append_to_results.md)
-- Variables & artifacts are explained in [`vars_and_artifacts.md`](vars_and_artifacts.md).
-
----
-
-## High‑level flow
-
-```
-monitor (localhost)
-  ├─ Add host “testenv” from TESTENV_ADDRESS → dynamic inventory group: testenv
-  ├─ Discover checks: monitor/ansible/checks/*.yml, *.yaml
-  └─ [debug] print what will run
-
-testenv (root)
-  ├─ Copy ansible_vars.yml → /tmp/ansible_vars.yml
-  ├─ Initialize /tmp/results.yml to "{}"
-  └─ For each discovered check (include_tasks):
-       run the check → compute buckets → include library/append_to_results.yml
-
-testenv (root)
-  └─ Fetch /tmp/results.yml → monitor/ansible/results.yml
+```text
+ansible/
+├── checks.yml                          # entrypoint
+├── checks/
+│   ├── bootloader_check.yml            # kernels, initramfs, grub.cfg, grubenv, BLS, EFI; kernel currency
+│   ├── bootloader/validate_*.yml       # per-class validators (included by bootloader_check)
+│   ├── command_integrity_check.yml     # rpm -Vf over executables in /usr/bin,/usr/sbin,/bin,/sbin
+│   ├── command_integrity/validate_*.yml
+│   └── time_sync_check.yml             # chrony not tracking monitor; |offset| under threshold
+├── library/
+│   ├── write_check_summary.yml         # writes {check_name: check_summary} into /tmp/results.yml
+│   └── append_to_results.yml           # older list-merge helper (unused by current checks)
+├── vars/
+│   ├── bootloader_policy.yml
+│   ├── command_integrity_policy.yml
+│   └── time_sync_policy.yml
+└── results/                            # fetched results (gitignored)
 ```
 
-- **Checks are additive**: each one merges its own keys into `/tmp/results.yml`. Keys are lists.
-- The merge helper ensures **deduplication** and **idempotence**.
+## Flow (`checks.yml`)
 
+| Play | Hosts     | What it does                                                                                          |
+|------|-----------|--------------------------------------------------------------------------------------------------------|
+| 0    | localhost | Reads `MONITOR_ADDRESS` (asserts it's set) and adds host `testenv` to the in-memory inventory         |
+| 1    | testenv   | Gathers facts, installs probe tools (`dracut`, `grub2-tools`, `file`, `dnf-plugins-core`), resets `/tmp/results.yml` |
+| 2    | testenv   | Finds `ansible/checks/*.yml` (top level only, sorted) and `include_tasks` each one; passes `monitor_address` |
+| 3    | testenv   | Fetches `/tmp/results.yml` → `ansible/results/testenv-results.yml`                                     |
+
+## Results format
+
+```yaml
 ---
-
-## Entrypoint: `checks.yml`
-
-`checks.yml` is the orchestration playbook. It:
-
-1. **Creates dynamic inventory** on the monitor (adds host from `TESTENV_ADDRESS` into group `testenv`).
-2. **Discovers** all check task files under `checks/`.
-3. On **testenv**, copies `ansible_vars.yml` → `/tmp/ansible_vars.yml`, initializes `/tmp/results.yml`, and
-   **includes** each discovered check file.
-4. **Fetches** `/tmp/results.yml` back to the repo as `results.yml`.
-
-For the full, annotated explanation of each step, see the inline comments in
-`monitor/ansible/checks.yml` and the runbook below.
-
----
-
-## Runbook (quick start)
-
-```
-# From repo root (host)
-vagrant ssh monitor -c 'cd /vagrant/monitor/ansible && ansible-playbook checks.yml'
+bootloader:
+  status: PASS
+  checked: 9
+command_integrity:
+  status: FAIL
+  checked: 1234
+  corrupted: [/usr/bin/tar, ...]
+time_sync:
+  status: FAIL
+  ...
 ```
 
-Results will appear in `monitor/ansible/results.yml`.
+Each check owns one top-level key. Extra keys hold failure lists or reasons, and appear only when non-empty.
 
-- Make sure `TESTENV_ADDRESS` and `MONITOR_ADDRESS` are exported on the monitor.
-- `remote_user: root` is used; adjust with `become: true` if using a non‑root SSH user.
+## Adding a check
 
-See: [`runbook.md`](runbook.md) for more tips, debugging, and single‑check execution.
+See [checks/_template.md](checks/_template.md). In short:
 
----
+1. `ansible/vars/<name>_policy.yml` for thresholds, paths, and `<name>_strict_mode: false`.
+2. `ansible/checks/<name>_check.yml` loads the policy, finds and probes the current state (read-only), collects
+   failures, then includes `library/write_check_summary.yml` with `check_name` / `check_summary`.
+3. Put sub-task files in `ansible/checks/<name>/`, because top-level files are auto-included.
+4. Prefix every fact with the check name. All checks run in the same play, so facts share one namespace.
+5. Confirm it reports **PASS on a clean testenv** and **FAIL after the matching break**.
 
-## Extend with new checks
-
-- Add a task file under `monitor/ansible/checks/` (e.g., `verify_permissions.yml`).
-- Follow the recommended structure in [`checks/_template.md`](checks/_template.md):
-  1. Define targets (often from `corruptedBootFiles`).
-  2. Initialize buckets (two lists).
-  3. Run probes/stat/commands to classify each item.
-  4. Append your buckets via `library/append_to_results.yml` with meaningful keys.
-
-> Each check should be **read‑only** unless it explicitly fixes something. Keep remediation in a
-> separate task file to preserve clarity.
-
----
-
-## References
-
-- Per‑check deep‑dives live alongside their task files: [`checks/`](checks/)
-- Helper details: [`library/append_to_results.md`](library/append_to_results.md)
-- Variable and artifact explanation: [`vars_and_artifacts.md`](vars_and_artifacts.md)
-- Operational details: [`runbook.md`](runbook.md)
+See [runbook.md](runbook.md) for running and debugging.

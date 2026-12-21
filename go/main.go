@@ -1,8 +1,9 @@
-// Description: This Go program connects to a remote VM via SSH, deploys a chaos testing binary,
-// and listens for encrypted messages from the binary to log chaos events and update configuration files.
-// It uses AES-GCM for encryption and handles various message types including general logs, chaos reports, variable updates, and operation completion signals.
-// It ensures secure communication using a randomly generated token and encryption key for each session.
-// It also compiles the chaos binary with embedded configuration parameters and manages its lifecycle on the remote VM.
+// Description: The chaos monitor. It periodically picks a break from ./breaks/{cheap,expensive},
+// compiles it with per-run settings baked in (monitor IP, report port, a fresh NaCl public key),
+// copies it to the testenv VM over SSH, runs it, and listens for the break's encrypted reports
+// (init, chaos_report, error, general, operation_complete). Reports go to stdout and
+// /tmp/chaos_reports.log. It also runs the fake NTP server used by the expensive time break.
+// Use -break <tier>/<name> to run one specific break once and exit.
 package main
 
 import (
@@ -14,6 +15,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -21,10 +23,13 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	//	"golang.org/x/crypto/ssh"
@@ -69,7 +74,7 @@ func getActiveTokenCount() int {
 }
 
 // scp the binary to the remote host using SSH config
-func scpUsingSSHConfig(host, localPath, remotePath string) error {
+func scpUsingSSHConfig(ctx context.Context, host, localPath, remotePath string) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -82,7 +87,7 @@ func scpUsingSSHConfig(host, localPath, remotePath string) error {
 	}
 
 	// #nosec G204 -- arguments are not user-controlled; exec.Command does not use a shell
-	cmd := exec.Command(scpBin,
+	cmd := exec.CommandContext(ctx, scpBin,
 		"-F", cfg,
 		localPath,
 		fmt.Sprintf("%s:%s", host, remotePath),
@@ -92,7 +97,7 @@ func scpUsingSSHConfig(host, localPath, remotePath string) error {
 }
 
 // run a remote command using SSH config
-func runRemote(host, remoteCmd string) error {
+func runRemote(ctx context.Context, host, remoteCmd string) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -105,7 +110,7 @@ func runRemote(host, remoteCmd string) error {
 	}
 
 	// #nosec G204 -- arguments are not user-controlled; exec.Command does not use a shell
-	cmd := exec.Command(sshBin,
+	cmd := exec.CommandContext(ctx, sshBin,
 		"-F", cfg,
 		"-o", "BatchMode=yes",
 		host,
@@ -117,7 +122,7 @@ func runRemote(host, remoteCmd string) error {
 }
 
 func pickRandomFile(dir string) (string, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "*/*.go"))
+	files, err := filepath.Glob(filepath.Join(dir, "*", "*.go"))
 	if err != nil {
 		return "", err
 	}
@@ -131,7 +136,43 @@ func pickRandomFile(dir string) (string, error) {
 		return "", fmt.Errorf("failed to generate random index: %w", err)
 	}
 	return files[r.Int64()], nil
+}
 
+var breakNameRE = regexp.MustCompile(`^(cheap|expensive)/[A-Za-z0-9_-]+$`)
+
+// resolveBreak turns a -break value such as "cheap/file_swap" (also accepted:
+// "breaks/cheap/file_swap", a trailing "/", or the .go file itself) into the
+// break's source file, following the one-.go-file-per-directory convention.
+func resolveBreak(name string) (string, error) {
+	n := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(name)), "breaks/")
+	if strings.HasSuffix(n, ".go") {
+		n = filepath.ToSlash(filepath.Dir(n))
+	}
+	if !breakNameRE.MatchString(n) {
+		return "", fmt.Errorf("invalid break %q: want <cheap|expensive>/<name>; available: %s", name, availableBreaks())
+	}
+	files, err := filepath.Glob(filepath.Join("breaks", n, "*.go"))
+	if err != nil {
+		return "", err
+	}
+	if len(files) != 1 {
+		return "", fmt.Errorf("break %q: expected exactly one .go file in breaks/%s, found %d; available: %s",
+			name, n, len(files), availableBreaks())
+	}
+	return files[0], nil
+}
+
+// availableBreaks lists every break as "<tier>/<name>", for error messages.
+func availableBreaks() string {
+	files, _ := filepath.Glob(filepath.Join("breaks", "*", "*", "*.go"))
+	names := make([]string, 0, len(files))
+	for _, f := range files {
+		names = append(names, strings.TrimPrefix(filepath.ToSlash(filepath.Dir(f)), "breaks/"))
+	}
+	if len(names) == 0 {
+		return "(none found; run from the go/ directory)"
+	}
+	return strings.Join(names, ", ")
 }
 
 func setupListener(portHint int) (net.Listener, int, error) {
@@ -178,7 +219,7 @@ func parseKey32(b64 string) (*[32]byte, error) {
 	return &k, nil
 }
 
-func readAndDecryptMessage(c net.Conn, pub *[32]byte, priv *[32]byte) (string, error) {
+func readAndDecryptMessage(c net.Conn, pub, priv *[32]byte) (string, error) {
 	defer func() {
 		if err := c.Close(); err != nil {
 			fmt.Fprintf(os.Stderr, "error closing connection: %v\n", err)
@@ -266,7 +307,7 @@ func acceptLoop(listener net.Listener, pubB64, privB64 string) error {
 	}
 }
 
-func startAcceptLoopTimer(listener net.Listener, timeout time.Duration, connAccepted <-chan struct{}, exit <-chan struct{}) {
+func startAcceptLoopTimer(listener net.Listener, timeout time.Duration, connAccepted, exit <-chan struct{}) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	for {
@@ -297,8 +338,13 @@ func handleConnection(conn net.Conn, pub, priv *[32]byte) bool {
 	return handleChaosMessage(decryptedConn)
 }
 
-func compileChaosBinary(sourcePath, monitorIP string, port int, encryptionKey string) (string, error) {
-	outputPath := filepath.Join("/tmp", "break_tool")
+func compileChaosBinary(ctx context.Context, sourcePath, monitorIP string, port int, encryptionKey string) (string, error) {
+	outputPath := "/tmp/break_tool" // fixed path; scp copies it to the same path on testenv
+	// ldflags is split on spaces by the go tool, so only a plain IP may go into it
+	// (MONITOR_ADDRESS comes from the environment).
+	if net.ParseIP(monitorIP) == nil {
+		return "", fmt.Errorf("refusing to build: monitor address %q is not an IP address", monitorIP)
+	}
 	ldflags := fmt.Sprintf(
 		"-X=main.MonitorIP=%s -X=main.MonitorPortStr=%s -X=main.EncryptionKey=%s",
 		monitorIP, strconv.Itoa(port), encryptionKey,
@@ -324,10 +370,11 @@ func compileChaosBinary(sourcePath, monitorIP string, port int, encryptionKey st
 	}
 
 	// Optional: timeout so builds can’t hang this ephemeral service
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
-	// #nosec G204 -- argv validated (source restricted to ./breaks/*.go); explicit tool path; no shell used
+	// #nosec G204 G702 -- argv validated: source restricted to ./breaks/*.go, monitorIP parsed as an IP,
+	// port is an int, key is base64; explicit tool path; no shell used
 	cmd := exec.CommandContext(ctx, goBin, "build", "-o", outputPath, "-ldflags", ldflags, absSrc)
 
 	// Guardrail 3: explicit env (avoid inherited GOFLAGS/-toolexec/etc.)
@@ -379,7 +426,7 @@ func handleChaosMessage(plaintext string) bool {
 	case "chaos_report", "error":
 		fmt.Printf("🐛 Chaos Report: %s\n", msg.Message)
 		logPath := "/tmp/chaos_reports.log"
-		f, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+		f, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
 			fmt.Printf("log open error: %v\n", err)
 			return false
@@ -394,27 +441,27 @@ func handleChaosMessage(plaintext string) bool {
 		fmt.Printf("📢 General: %s\n", msg.Message)
 		return false
 
-	case "variable":
-		// ... your existing variable handling ...
-		// make sure every `break` becomes `return ""` in this case
-		// (because you're not inside a loop anymore)
-		return false
-
 	default:
 		fmt.Printf("⚠️ Unknown message type: %s\n", msg.Status)
 		return false
 	}
 }
 
-func runChaosCycle(breaksDir string) {
+// runChaosCycle runs one randomly chosen break from breaksDir.
+func runChaosCycle(ctx context.Context, breaksDir string) {
 	scriptPath, err := pickRandomFile(breaksDir)
 	if err != nil {
 		log.Printf("Failed to pick test file: %v", err)
 		return
 	}
+	runBreak(ctx, scriptPath)
+}
+
+// runBreak compiles one break, ships it to testenv, runs it, and waits for its reports.
+// Cancelling ctx (Ctrl-C) closes the listener and kills scp/ssh, so it returns promptly.
+func runBreak(ctx context.Context, scriptPath string) {
 	fmt.Printf("🎯 Selected test script: %s\n", scriptPath)
 
-	// privatKey, publicKey, err := cryptohelpers.GenerateEd25519KeyPair()
 	publicKey, privatKey, err := cryptohelpers.GenerateKeys()
 	if err != nil {
 		log.Printf("Failed to generate keys: %s", err)
@@ -429,32 +476,14 @@ func runChaosCycle(breaksDir string) {
 		return
 	}
 
-	listener, port, err := setupListener(0)
+	port, wait, closeListener, err := startReportListener(ctx, publicKey, privatKey)
 	if err != nil {
-		log.Printf("Failed to setup listender: %s", err)
+		log.Printf("Failed to setup listener: %s", err)
 		return
 	}
-	// This ensures the listener is closed when runChaosCycle returns,
-	// which will unblock acceptLoop if it's still running.
-	defer func() {
-		if err := listener.Close(); err != nil {
-			fmt.Fprintf(os.Stderr, "error closing connection: %v\n", err)
-		}
-	}()
+	defer closeListener()
 
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		if err := acceptLoop(listener, publicKey, privatKey); err != nil {
-			log.Printf("accept loop stopped: %v", err)
-		}
-	}()
-
-	fmt.Println("LISTENING ON PORT:", port)
-	fmt.Println("listner:", listener)
-
-	localBin, err := compileChaosBinary(scriptPath, monitorAddr, port, publicKey)
+	localBin, err := compileChaosBinary(ctx, scriptPath, monitorAddr, port, publicKey)
 	if err != nil {
 		log.Printf("error when compling binary: %s", err)
 		return
@@ -463,29 +492,63 @@ func runChaosCycle(breaksDir string) {
 
 	const remoteBin = "/tmp/break_tool"
 
-	if err := scpUsingSSHConfig("testenv", localBin, remoteBin); err != nil {
+	if err := scpUsingSSHConfig(ctx, "testenv", localBin, remoteBin); err != nil {
 		log.Printf("scp failed: %v", err)
 		return
 	}
 
 	start := time.Now()
-	if err := runRemote("testenv", remoteBin); err != nil {
+	if err := runRemote(ctx, "testenv", remoteBin); err != nil {
 		log.Printf("remote run failed: %v", err)
 		return
 	}
-	dur := time.Since(start)
-	log.Printf("remote run finished in %s", dur)
+	log.Printf("remote run finished in %s", time.Since(start))
 
-	// Wait for the accept loop to finish (triggered by operation_complete)
-	// If runRemote fails above, we return, listener closes, acceptLoop exits, wg is Done.
-	wg.Wait()
+	// Wait for the accept loop to finish (operation_complete, 30 s idle timeout, or Ctrl-C).
+	wait()
 }
 
-func main() {
-	// Start fake NTP server with "now + 2s" offset
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+// startReportListener opens the TCP listener the break reports to and starts the accept loop.
+// wait blocks until the loop ends; closeListener (also triggered by ctx cancellation) stops it.
+func startReportListener(ctx context.Context, pub, priv string) (port int, wait, closeListener func(), err error) {
+	listener, port, err := setupListener(0)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	var once sync.Once
+	closeListener = func() {
+		once.Do(func() {
+			if err := listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				fmt.Fprintf(os.Stderr, "error closing listener: %v\n", err)
+			}
+		})
+	}
+	loopDone := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			closeListener()
+		case <-loopDone:
+		}
+	}()
 
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer close(loopDone)
+		if err := acceptLoop(listener, pub, priv); err != nil {
+			log.Printf("accept loop stopped: %v", err)
+		}
+	}()
+
+	fmt.Println("LISTENING ON PORT:", port)
+	return port, wg.Wait, closeListener, nil
+}
+
+// startFakeNTP starts the skewed NTP server and the nft redirect that the expensive time
+// break relies on. The returned teardown removes the nft rules; always call it.
+func startFakeNTP(ctx context.Context, cancel context.CancelFunc) (func(), error) {
 	monitorIP := "192.168.56.10"
 	testenvIP := "192.168.56.11"
 	fakePort := 9123
@@ -495,79 +558,117 @@ func main() {
 		log.Printf("crypto/rand failed, defaulting offset=0: %v", err)
 		n = big.NewInt(2) // => 0 seconds after -2
 	}
-	sec := int(n.Int64()) - 2 // -2..+2
-	offset := time.Duration(sec) * time.Second
+	offset := time.Duration(int(n.Int64())-2) * time.Second // -2..+2
 	fmt.Printf("Starting fake NTP server with offset %s\n", offset)
 
-	// 1) Start fake server
 	go func() {
 		if err := mon.ServeFakeNTP(ctx, fmt.Sprintf(":%d", fakePort), offset); err != nil {
 			fmt.Println("fake ntp error:", err)
 			cancel()
 		}
 	}()
-	// Serve "now + 2s" on UDP/9123
-	//	go func() {
-	//		if err := mon.ServeFakeNTP(ctx, ":9123", offset*time.Second); err != nil {
-	//			fmt.Println("fake ntp error:", err)
-	//		}
-	//	}()
-	// 2) Install nft redirect/SNAT so queries to monitor:123 hit our fake server
+	// Install nft redirect/SNAT so queries to monitor:123 hit our fake server
 	if err := mon.SetupNTPRedirect(ctx, monitorIP, testenvIP, fakePort); err != nil {
-		fmt.Println("failed to setup nft redirect:", err)
-		cancel()
-		return
+		return func() {}, fmt.Errorf("failed to setup nft redirect: %w", err)
 	}
-	defer func() {
+	return func() {
 		if err := mon.TeardownNTPRedirect(context.Background()); err != nil {
 			fmt.Println("failed to teardown nft redirect:", err)
+		} else {
+			fmt.Println("nft NTP redirect removed")
 		}
-	}()
+	}, nil
+}
 
-	// Pick initial random long interval (5–7 minutes)
-	longInterval, err := crand.Int(crand.Reader, big.NewInt(121)) // 0..120
-	if err != nil {
-		log.Printf("failed to generate long interval: %v", err)
-		longInterval = big.NewInt(0)
+// sleepCtx sleeps for d, returning false early if ctx is cancelled.
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
 	}
-	longIntervalSecs := longInterval.Int64() + 300 // 300–420 seconds
+}
 
+// randomSecs returns base + a crypto-random number of seconds in [0, spread].
+func randomSecs(base, spread int64) int64 {
+	n, err := crand.Int(crand.Reader, big.NewInt(spread+1))
+	if err != nil {
+		log.Printf("crypto/rand failed, using base interval: %v", err)
+		return base
+	}
+	return base + n.Int64()
+}
+
+// runLoop is the normal exam behaviour: cheap breaks every 60–120 s, an expensive break
+// every 300–420 s of accumulated sleep. Returns when ctx is cancelled.
+func runLoop(ctx context.Context) {
+	longIntervalSecs := randomSecs(300, 120)
 	counter := int64(0)
-	fmt.Print("running expensive break")
-	runChaosCycle("./breaks/expensive")
-	fmt.Print("finished")
 
-	for {
-		runChaosCycle("./breaks/cheap")
+	fmt.Print("ASDFrunning break")
+	runChaosCycle(ctx, "./breaks/expensive")
+	fmt.Print("ASDFfinished")
 
-		// Random sleep for short interval (60–120s)
-		n, err := crand.Int(crand.Reader, big.NewInt(61)) // 0..60
-		if err != nil {
-			log.Printf("failed to generate short sleep: %v", err)
-			n = big.NewInt(0)
-		}
-		shortSleepSecs := n.Int64() + 60
+	for ctx.Err() == nil {
+		runChaosCycle(ctx, "./breaks/cheap")
+
+		shortSleepSecs := randomSecs(60, 60)
 		fmt.Printf("✅ Long interval %s", time.Duration(longIntervalSecs)*time.Second)
 		fmt.Printf("Sleeping for %d seconds...\n", shortSleepSecs)
-		time.Sleep(time.Duration(shortSleepSecs) * time.Second)
-
-		// Increment counter by short interval sleep
+		if !sleepCtx(ctx, time.Duration(shortSleepSecs)*time.Second) {
+			return
+		}
 		counter += shortSleepSecs
 
-		// Check if long interval has been reached
 		if counter >= longIntervalSecs {
 			fmt.Println("✅ Long interval reached, running additional chaos cycle")
-			runChaosCycle("./breaks/expensive")
-
-			// Reset counter and pick a new random long interval
+			runChaosCycle(ctx, "./breaks/expensive")
 			counter = 0
-			n, err := crand.Int(crand.Reader, big.NewInt(121)) // 0..120
-			if err != nil {
-				log.Printf("failed to generate long interval: %v", err)
-				n = big.NewInt(0)
-			}
-			longIntervalSecs = n.Int64() + 300
+			longIntervalSecs = randomSecs(300, 120)
 			fmt.Printf("Next long interval set to %d seconds\n", longIntervalSecs)
 		}
 	}
+}
+
+func main() {
+	breakName := flag.String("break", "",
+		"run one specific break once and exit, e.g. -break cheap/file_swap (default: random loop)")
+	flag.Parse()
+
+	var scriptPath string
+	if *breakName != "" {
+		var err error
+		if scriptPath, err = resolveBreak(*breakName); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+	}
+
+	// Ctrl-C / SIGTERM cancel ctx so deferred cleanup (nft teardown) runs.
+	// A second Ctrl-C exits immediately.
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithCancel(sigCtx)
+	defer cancel()
+	go func() {
+		<-sigCtx.Done()
+		stop()
+		fmt.Println("\n🛑 Stopping: cleaning up (Ctrl-C again to force quit)...")
+	}()
+
+	teardown, err := startFakeNTP(ctx, cancel)
+	defer teardown()
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	if scriptPath != "" {
+		runBreak(ctx, scriptPath)
+		return
+	}
+	runLoop(ctx)
 }

@@ -101,7 +101,7 @@ func addPostroutingRule(ctx context.Context, monitorIP, clientIP string, fakePor
 // - monitorIP: the monitor VM IP that clients query (e.g. "192.168.56.10")
 // - clientIP: the testenv IP to target (e.g. "192.168.56.11") (use "" to target any client)
 // - fakePort: the port your fake server listens on (e.g. 9123)
-func SetupNTPRedirect(ctx context.Context, monitorIP string, clientIP string, fakePort int) error {
+func SetupNTPRedirect(ctx context.Context, monitorIP, clientIP string, fakePort int) error {
 	if err := ensureTable(ctx); err != nil {
 		return err
 	}

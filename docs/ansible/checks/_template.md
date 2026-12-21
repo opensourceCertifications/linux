@@ -1,85 +1,69 @@
-# Check template — authoring a new validation task
+# Check template: authoring a new validation check
 
-This template shows the recommended **structure and conventions** for creating a new check under
-`monitor/ansible/checks/`. Checks should be **read‑only** where possible; put remediation into a separate
-task file (e.g., `fix_*.yml`).
+Checks live in `ansible/checks/<name>_check.yml` and are auto-included by `ansible/checks.yml` (Play 2,
+on testenv). They must be **read-only**, **find the state themselves** (no list of broken files is passed
+in), and report through `library/write_check_summary.yml`.
 
-> Save a copy of this file as `monitor/ansible/checks/YOUR_CHECK_NAME.yml` and adapt the example code.
+## Naming
 
----
-
-## Naming conventions
-
-- **File name**: `verify_something.yml` for validation; `fix_something.yml` for remediation.
-- **Result keys**: use plural, descriptive names (`things_ok`, `things_bad`). These are merged into `/tmp/results.yml`.
-- **Variables**: prefer lower_snake_case for facts you set in a play.
-
----
+- File: `ansible/checks/<name>_check.yml`. Sub-tasks go in `ansible/checks/<name>/…` (not auto-included).
+- Policy: `ansible/vars/<name>_policy.yml`.
+- Facts: prefix everything with `<name>_`. All checks share one play's variable namespace.
+- Results key: `<name>`.
 
 ## Skeleton
 
 ```yaml
 ---
-# 0) Define targets (often from ansible_vars.yml), initialize buckets
+# <name>_check.yml - <what healthy looks like; which break(s) this detects>
 
-- name: Set targets (customize this)
+- name: Load <name> policy
+  ansible.builtin.include_vars:
+    file: "{{ playbook_dir }}/vars/<name>_policy.yml"
+
+- name: Initialize <name> facts
   ansible.builtin.set_fact:
-    targets: "{{ corruptedBootFiles | default([]) }}"
+    <name>_failures: []
+    <name>_checked: 0
 
-- name: Init buckets
-  ansible.builtin.set_fact:
-    good_items: []
-    bad_items: []
-
-- name: Nothing to check?
-  ansible.builtin.debug:
-    msg: "No targets found; skipping YOUR_CHECK_NAME."
-  when: targets | length == 0
-
-# 1) Collect evidence / probe (choose the right module: command, stat, package_facts, etc.)
-
-- name: Probe each target
+# 1) Find what to check (find/stat/package_facts/command)
+- name: Probe <thing>
   ansible.builtin.command:
-    argv: ["/usr/bin/true"]   # <— replace with your probe
-  register: probe
+    argv: [/usr/bin/true]          # replace with the real probe
+  register: <name>_probe
   changed_when: false
   failed_when: false
-  loop: "{{ targets }}"
-  loop_control:
-    label: "{{ item }}"
 
-# 2) Bucket results based on probe output
-
-- name: Bucket by status
+# 2) Classify (record reasons, never fail here)
+- name: Record probe failure
   ansible.builtin.set_fact:
-    good_items: >-
-      {{ good_items + [ item.item ] if (item.rc|default(1)) == 0 else good_items }}
-    bad_items: >-
-      {{ bad_items + [ item.item ] if (item.rc|default(1)) != 0 else bad_items }}
-  loop: "{{ probe.results | default([]) }}"
+    <name>_failures: "{{ <name>_failures + ['<reason>'] }}"
+  when: (<name>_probe.rc | default(1)) != 0
 
-# 3) Merge buckets into /tmp/results.yml via helper
-
-- name: Append good_items
-  ansible.builtin.include_tasks: "{{ playbook_dir }}/library/append_to_results.yml"
+# 3) Write summary
+- name: Write <name> check summary to results
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/library/write_check_summary.yml"
   vars:
-    result_key: "good_items"
-    new_items: "{{ good_items }}"
-  when: good_items | length > 0
+    check_name: <name>
+    check_summary: >-
+      {{
+        {'status': 'FAIL' if (<name>_failures | length) > 0 else 'PASS',
+         'checked': <name>_checked}
+        | combine({'failures': <name>_failures} if (<name>_failures | length) > 0 else {})
+      }}
 
-- name: Append bad_items
-  ansible.builtin.include_tasks: "{{ playbook_dir }}/library/append_to_results.yml"
-  vars:
-    result_key: "bad_items"
-    new_items: "{{ bad_items }}"
-  when: bad_items | length > 0
+# 4) Optional strict mode
+- name: Fail in strict mode when <name> violations exist
+  ansible.builtin.assert:
+    that: (<name>_failures | length) == 0
+    fail_msg: "<name> strict mode failed: {{ <name>_failures }}"
+  when: <name>_strict_mode | default(false)
 ```
-
----
 
 ## Tips
 
-- Use `changed_when: false` for pure probes to keep play recap meaningful.
-- Use `failed_when: false` so one item’s failure doesn’t stop the check; bucket it instead.
-- Avoid shells unless necessary; prefer `command`, `stat`, `package_facts`, etc.
-- If you create per‑check artifacts, consider writing under `/tmp/{{ _cid }}/` when included from `checks.yml`.
+- `changed_when: false` on every probe. Use `failed_when: false` and record the failure instead of stopping.
+- Prefer `command`/`stat`/`find` over `shell`. If you need `shell`, start with `set -euo pipefail`,
+  set `executable: /bin/bash`, and pass interpolated values through `| quote`.
+- `monitor_address` is available (passed in from Play 2).
+- Test both ways: PASS on a clean testenv, and FAIL after the matching break.

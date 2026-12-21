@@ -3,11 +3,12 @@ package main
 
 import (
 	// Replace "yourmodule" with the module path from your go.mod
-	"chaos-agent/library"
 	"fmt"
 	"log"
 	"os"
 	"strconv"
+
+	"chaos-agent/library"
 )
 
 var (

@@ -3,11 +3,12 @@ package main
 
 import (
 	// Replace "yourmodule" with the module path from your go.mod
-	"chaos-agent/library"
 	"fmt"
 	"log"
 	"os"
 	"strconv"
+
+	"chaos-agent/library"
 )
 
 var (
@@ -47,9 +48,6 @@ func main() {
 		if err != nil {
 			library.SendMessage(MonitorIP, MonitorPort, "chaos_report", "broken", Token, EncryptionKey)
 		}
-	}
-	for _, file := range files {
-		library.SendMessage(MonitorIP, MonitorPort, "variable", fmt.Sprintf("BrokenFiles,%s", file), Token, EncryptionKey)
 	}
 	library.SendMessage(MonitorIP, MonitorPort, "operation_complete", "complete", Token, EncryptionKey)
 }

@@ -1,0 +1,87 @@
+---
+# Classify command binaries against the RPM database.
+#
+# Vars:
+#   cmd_batch    list of absolute paths (default: command_targets)
+#   cmd_workers  parallel workers (default: command_integrity_parallel_workers)
+#
+# `rpm -Vf <file>` verifies the file's WHOLE owning package, so a legitimately edited config file
+# elsewhere in the package (e.g. /etc/ssh/sshd_config for /usr/sbin/sshd) would make a healthy binary
+# look corrupted. Only the target's own line in the rpm -V output is used here:
+#   no line for the target            -> VALID
+#   line with only a mtime change (T) -> VALID   (timestamps alone aren't tampering)
+#   any other line (5/S/M/U/G/..., missing) -> CORRUPTED
+#   file not owned by any package     -> UNOWNED (reported, not a failure)
+#   rpm itself failed                 -> ERROR
+- name: Run command integrity probes
+  ansible.builtin.shell: |
+    set -euo pipefail
+
+    check_one() {
+      local target="$1" out rc line flags real l
+      set +e
+      out="$(rpm -Vf -- "$target" 2>&1)"
+      rc=$?
+      set -e
+
+      if grep -q 'is not owned by any package' <<< "$out"; then
+        printf 'UNOWNED:%s\n' "$target"
+        return
+      fi
+      if (( rc != 0 && rc != 1 )); then
+        printf 'ERROR:%s:rpm -V exited %s\n' "$target" "$rc"
+        return
+      fi
+
+      # Find the rpm -V line for this file itself. Compare resolved paths: rpm may list the file
+      # under /sbin or /bin (symlinks to /usr/sbin, /usr/bin), e.g. /sbin/mount.nfs.
+      real="$(readlink -f -- "$target")"
+      line=""
+      while IFS= read -r l; do
+        [[ -n "$l" ]] || continue
+        if [[ "$(readlink -f -- "${l##* }" 2>/dev/null)" == "$real" ]]; then
+          line="$l"
+          break
+        fi
+      done <<< "$out"
+      flags="${line%% *}"
+      if [[ -n "$line" && -n "${flags//[.T]/}" ]]; then
+        printf 'CORRUPTED:%s\n' "$target"
+      else
+        printf 'VALID:%s\n' "$target"
+      fi
+    }
+
+    export -f check_one
+
+    printf '%s\n' {{ cmd_batch | default(command_targets) | map('quote') | join(' ') }} \
+      | xargs -r -P {{ cmd_workers | default(command_integrity_parallel_workers) | int }} -n1 -d $'\n' \
+        bash -c 'check_one "$1"' _
+  args:
+    executable: /bin/bash
+  register: command_parallel_results
+  changed_when: false
+  failed_when: false
+
+- name: Record probe task failure
+  ansible.builtin.set_fact:
+    command_integrity_errors: >-
+      {{ command_integrity_errors + ['probe task failed: ' ~ (command_parallel_results.stderr | default('') | trim)] }}
+  when: (command_parallel_results.rc | default(1)) != 0
+
+- name: Bucket probe results
+  ansible.builtin.set_fact:
+    command_integrity_valid: >-
+      {{ command_integrity_valid
+         + (_lines | select('match', '^VALID:') | map('regex_replace', '^VALID:', '') | list) }}
+    command_integrity_corrupted: >-
+      {{ command_integrity_corrupted
+         + (_lines | select('match', '^CORRUPTED:') | map('regex_replace', '^CORRUPTED:', '') | list) }}
+    command_integrity_unowned: >-
+      {{ command_integrity_unowned
+         + (_lines | select('match', '^UNOWNED:') | map('regex_replace', '^UNOWNED:', '') | list) }}
+    command_integrity_errors: >-
+      {{ command_integrity_errors
+         + (_lines | select('match', '^ERROR:') | map('regex_replace', '^ERROR:', '') | list) }}
+  vars:
+    _lines: "{{ command_parallel_results.stdout_lines | default([]) }}"

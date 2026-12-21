@@ -17,7 +17,7 @@ used by Go orchestration and Ansible playbooks.
 
 2. **Install tooling** (typical):
    - Go toolchain (for building the chaos agent)
-   - Ansible (for running playbooks from `/vagrant/monitor/ansible`)
+   - Ansible (for running playbooks from `/vagrant/ansible`)
 
 3. **Export environment** for the session/system:
    - `TESTENV_ADDRESS` → IP of the test environment VM

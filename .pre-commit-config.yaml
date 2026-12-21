@@ -37,7 +37,8 @@ repos:
     hooks:
       - id: ansible-lint
         name: ansible-lint (playbooks & roles)
-        files: ^monitor/ansible/.*\.(yml|yaml)$
+        files: ^ansible/.*\.(yml|yaml)$
+        exclude: ^ansible/results/.*\.(yml|yaml)$
         additional_dependencies:
           - ansible-core>=2.15
           - yamllint>=1.33.0
@@ -72,7 +73,7 @@ repos:
         language: system
         entry: bash -c './node_modules/.bin/prettier --parser=yaml --write "$@"' --
         files: '\.(yml|yaml)$'
-        exclude: '^monitor/ansible/(ansible_vars\.yml|results\.yml)$'
+        exclude: "^ansible/results/"
         pass_filenames: true
 
   - repo: https://github.com/rubocop/rubocop

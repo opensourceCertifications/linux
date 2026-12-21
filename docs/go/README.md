@@ -6,7 +6,7 @@
 import "chaos-agent"
 ```
 
-Description: This Go program connects to a remote VM via SSH, deploys a chaos testing binary, and listens for encrypted messages from the binary to log chaos events and update configuration files. It uses AES\-GCM for encryption and handles various message types including general logs, chaos reports, variable updates, and operation completion signals. It ensures secure communication using a randomly generated token and encryption key for each session. It also compiles the chaos binary with embedded configuration parameters and manages its lifecycle on the remote VM.
+Description: The chaos monitor. It periodically picks a break from ./breaks/\{cheap,expensive\}, compiles it with per\-run settings baked in \(monitor IP, report port, a fresh NaCl public key\), copies it to the testenv VM over SSH, runs it, and listens for the break's encrypted reports \(init, chaos\_report, error, general, operation\_complete\). Reports go to stdout and /tmp/chaos\_reports.log. It also runs the fake NTP server used by the expensive time break. Use \-break \<tier\>/\<name\> to run one specific break once and exit.
 
 ## Index
 
