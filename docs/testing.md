@@ -17,6 +17,88 @@ does this break work on AlmaLinux 9, and does its Ansible check catch it?
 There is also `scripts/selector_integration.sh` (`//go:build integration`), a read-only test of the file
 selector on testenv. It comes before this design; the E2E harness will replace it eventually.
 
+## Test doctrine
+
+> Status: **draft for Aidan's review** (2026-12-26). The rules with IDs (TDD-*, TST-*) live in `docs/style.md`;
+> this section says how to apply them here. Where it proposes a change to an agreed rule, it says so.
+
+### What a good test is in this repo
+
+A test exists to fail when the code does the wrong thing. Everything below follows from that.
+
+- **Behaviour, not implementation.** Test what a caller can observe: return values, errors, files written under
+  the root it was given, messages sent. Don't assert which helpers were called or in what order (TST-06).
+- **Standard library only.** `testing`, `t.Run` subtests, `t.Helper`, `t.Cleanup`, `t.TempDir`, `t.Setenv`.
+  No assertion or mocking frameworks. Compare with `==`, `slices.Equal`, `maps.Equal`, `reflect.DeepEqual`, and
+  `errors.Is`/`errors.As` for errors (never compare error strings unless the message *is* the contract).
+- **Go-style failure messages:** `t.Errorf("CorruptFile(%q) changed %d bytes, want %d", path, got, want)`: the call,
+  what came back, what was wanted. `t.Fatalf` only when the rest of the test can't run.
+- **Table-driven when the behaviour is the same and only inputs differ** (TST-03), with one `t.Run` per row named
+  for the case (TST-02). Different behaviours are different tests, not rows with a `wantErr` switch that changes
+  what's checked.
+- **Fakes, not mocks.** Where code shells out, reads the clock or the RNG, or uses the network, the dependency is an
+  interface or func value defined **by the consumer**, and the test passes a small hand-written fake. Production
+  wiring passes the real thing. Typical seams here: a command runner (`go build`, `scp`, `ssh`, `nft`, `chronyc`),
+  `io.Reader` for randomness (TST-09), `func() time.Time` for the clock, a root directory for the filesystem (BRK-08).
+- **`package x_test` (black box) by default.** Use the internal package only when TST-06 allows it: an unexported
+  helper with rules of its own that are hard to reach through the public function.
+- **Fuzz anything that parses untrusted bytes** (`FuzzXxx`): the report-channel frame decoder, `details.yml`,
+  the slice plan parser. Seed corpus in `testdata/fuzz/`. Fuzz runs are not part of `go test ./...`; the seed
+  corpus is.
+- **Golden files** in `testdata/` for large structured output (generated `families.yml`, inventory output), with a
+  `-update` flag to rewrite them. A golden diff is reviewed like code.
+- **`Example` functions** for exported API whose use isn't obvious. They're documentation that is compiled and checked.
+- **Flags every run uses:** `go test -race -shuffle=on ./...`. `-shuffle` catches tests that depend on each other;
+  `-race` catches the listener and token bookkeeping in `main.go`. `-count=1` when the cache must be bypassed.
+- **No sleeps, no retries, no "flaky" label.** A test that fails sometimes is a bug in the test or the code, and it's
+  fixed before anything else is merged.
+
+### What "tested" means for each kind of code
+
+| Kind of code | Unit test (host) | Only provable on the VMs (E2E) |
+|---|---|---|
+| Pure logic in `library/` (selector, jumble, corrupt) | the full behaviour, against a tree under `t.TempDir()`, with a seeded `io.Reader` for randomness. Prefer properties over exact bytes: "the files are a permutation of the originals", "size unchanged, N bytes differ" | that the default policy is right for the real AlmaLinux 9 layout |
+| Report channel (`EncryptMessage`, `SendMessage`, the monitor's frame decoder) | round trip encrypt → frame → decode; tampered, truncated and oversize frames rejected; fuzzed decoder. In-memory via `net.Pipe` | messages arrive from testenv to monitor |
+| Monitor orchestration (`main.go`) | the decisions: break resolution, token accounting (`init` ↔ `operation_complete`), listener close rules, interval bounds, the exact `go build` argv and env. Exec goes through a runner fake. Compiling a break on the host **is** allowed (compiling isn't running) | the whole loop: compile → scp → ssh → reports |
+| Break logic (`breaks/**`) | the damage function against a root under `t.TempDir()` (BRK-08); that every break compiles with the five `-X` vars; that its `details.yml` validates | that it really breaks testenv, changes only what it declares, and its check catches it |
+| Break `init()` / `main()` | nothing: they're one-line wiring (see "Break entry point") | covered by every E2E run |
+| Monitor-side system code (`library/monitor` nft, fake NTP) | packet building with an injected clock; the nft command list via a runner fake | the redirect really works on monitor |
+| Ansible checks | not unit-tested. Static: ansible-lint and the ANS-* guardrails | PASS on a clean snapshot, FAIL after its break: the check pair is the test |
+| Shell scripts | shellcheck, shfmt and the SH-* guardrails. A script with branching logic worth testing is a sign it should be Go | provisioning is exercised by every snapshot build |
+| Generated files (`docs/go/**`, `families.yml`) | a test that regenerating gives the same bytes | — |
+
+**Loopback listeners (TST-07, agreed 2026-12-26):** unit tests may listen on loopback port 0 (`127.0.0.1:0`,
+`[::1]:0`) and connect to that listener. That's the idiomatic Go pattern (`net/http/httptest` does it), it's hermetic,
+and it's the only honest unit test of the report listener and the fake NTP socket. Any other address or fixed port is
+still forbidden.
+
+### How tested is a function: grades
+
+The research ledger (`plans/71/research.md`) grades every function. The first three grades are decided by a
+script, not by judgement:
+
+| Grade | Meaning | Decided by |
+|---|---|---|
+| T0 | no test runs it | coverage: 0 statements hit |
+| T1 | tests run it but nothing checks it | coverage > 0, but the **body-removal mutant survives**: replace the body with zero-value returns (via `go test -overlay`, the tree is never edited) and every test still passes |
+| T2 | some test checks it | the body-removal mutant is killed; the ledger names the tests that killed it |
+| T3 | pinned | T2, plus each behaviour in its doc comment has a test that fails on a plausible wrong version (TST-05). Judgement, with evidence (`file:line` of each test) |
+
+A refactor may only start on code that is T2 or better for the behaviour it must keep. Code below that gets
+pinning tests first.
+
+### What to do with an existing test
+
+| Finding | Action | Needs Aidan |
+|---|---|---|
+| meets every TST rule | keep | no |
+| only the name breaks TST-02 | rename | no |
+| tests more than one behaviour (TST-01) | split | no |
+| several tests, same behaviour, different inputs (TST-03) | merge into one table | no |
+| can't fail (TST-05), computes its own expected value (TST-04), or tests an implementation detail (TST-06) | rewrite | no |
+| breaks TST-07/08/09 (host files, network, sleep, real randomness) | rewrite behind a seam, or move to the right build tag | no |
+| duplicates another test exactly, or tests code that's being deleted | delete | **yes** |
+
 ## Safety rules for tests
 
 - **Unit tests never touch the real filesystem outside `t.TempDir()`.** Break logic takes a root directory

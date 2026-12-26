@@ -17,3 +17,7 @@ node_modules/
 .cache
 .bash_history
 *.log
+
+# ASD-STE100 standard: free to download, but redistribution is forbidden without written permission
+ASD-STE100_ISSUE9.pdf
+WhitePaper-ASD-STE100*.pdf

@@ -44,7 +44,7 @@ Every rule has an ID. Code review, commit messages, guardrail output and suppres
 | TST-04 | Expected values are written out or worked out another way, never computed by the code under test. | review |
 | TST-05 | A test must be able to fail: some plausible wrong code would fail it. | review |
 | TST-06 | Test through the function a caller uses. Test unexported helpers only when they have their own rules that are hard to reach otherwise. | review |
-| TST-07 | Unit tests (no build tag) write only under `t.TempDir()`. They never use the network, run `vagrant`/`ssh`/`scp`, read host system files, or sleep. | guardrail |
+| TST-07 | Unit tests (no build tag) write only under `t.TempDir()`. They never use the network (except listeners on loopback port 0, `127.0.0.1:0` / `[::1]:0`), run `vagrant`/`ssh`/`scp`, read host system files, or sleep. | guardrail |
 | TST-08 | Tests that need the VMs carry `//go:build e2e` (in `go/e2e/`) or `//go:build integration` (`*_integration_test.go`). | guardrail |
 | TST-09 | Randomness and time are injected (an `io.Reader` for `crypto/rand`, a clock func), so tests are deterministic. | review |
 
