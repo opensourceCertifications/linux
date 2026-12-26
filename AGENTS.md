@@ -35,6 +35,10 @@ Boundaries that keep it a lab (these are the project's own design rules):
   run a break binary on the developer's host or on the monitor VM.
 - Don't break the lab's own plumbing: root SSH from monitor, the TCP report channel back to the monitor,
   and the denylist in `go/library/file_selector.go`.
+- **The grading path is not plumbing.** Breaks may (and are meant to) damage what Ansible and the checks need
+  on testenv: Python, rpm/dnf, networking, the clock. Repairing it is the candidate's job; if testenv can't be
+  graded, the candidate fails. This is deliberate. Don't "fix" it by extending the denylist, and don't flag it
+  as an exam bug. Why: `docs/philosophy.md`.
 - Nothing escapes the VM pair: no spreading to other hosts, no sending data outside the lab network, and no
   targeting addresses other than the lab VMs.
 

@@ -100,7 +100,9 @@ vagrant ssh monitor -c 'cd /vagrant/ansible && ansible-playbook checks.yml'
   `set -euo pipefail`, shfmt with tabs (`-i 0 -sr`), shellcheck clean. See `docs/bash/conventions.md`.
 - YAML: Prettier is the formatter; yamllint (`.yamllint`) + ansible-lint must pass. FQCN modules
   (`ansible.builtin.*`), `changed_when: false` on probes, `failed_when: false` + bucket instead of fail.
-- Checks are read-only on testenv; remediation (if ever) goes in separate files.
+- Checks are the **marking system**, not tests. Check task files (`ansible/checks/**`) are read-only probes. `checks.yml`
+  Play 1 installs grader packages on testenv by design (testenv stays bare). Remediation (if ever) goes in separate files.
+  Rules: `docs/style.md` (ANS-*).
 - `docs/go/**` is generated — edit Go doc comments instead, then run `scripts/gen_docs.sh`.
 
 ## Gotchas

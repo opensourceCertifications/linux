@@ -5,6 +5,9 @@ periodically injects randomized "breaks" into a **testenv** VM (corrupted boot f
 binaries, clock drift, …). The candidate has to detect and repair them. Afterwards, Ansible
 **checks** decide whether testenv was restored to a healthy state.
 
+The bar is deliberately set so that almost everyone fails, and candidates retry until they pass. See
+[docs/philosophy.md](docs/philosophy.md).
+
 ## Quick start
 
 ```bash

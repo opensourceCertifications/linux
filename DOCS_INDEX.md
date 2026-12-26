@@ -2,6 +2,7 @@
 
 ## Start here
 - [README.md](README.md): what the lab is, quick start, layout
+- [docs/philosophy.md](docs/philosophy.md): why the certification is built to be failed; what breaks may target
 - [AGENTS.md](AGENTS.md): chaos-lab context for AI assistants (why destructive code is expected here)
 - [CLAUDE.md](CLAUDE.md): condensed architecture, break contract, commands (for AI assistants and humans)
 - [docs/overview.md](docs/overview.md): topology, orchestrator loop, message protocol, current breaks
@@ -24,4 +25,6 @@
 - [docs/bash/conventions.md](docs/bash/conventions.md): shell standards enforced by pre-commit
 
 ## Process
+- [docs/style.md](docs/style.md): style guide with rule IDs, and how each rule is enforced (guardrails)
+- [docs/testing.md](docs/testing.md): unit and E2E test design, `details.yml` format, batching
 - [docs/code_review_prompt.md](docs/code_review_prompt.md): PR-style review prompt (also `.claude/agents/code-reviewer.md`)
