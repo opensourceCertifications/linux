@@ -86,7 +86,7 @@ repos:
 
   - repo: local
     hooks:
-      # Runs only when go.mod or go.sum in monitor/go change
+      # Run only when go.mod or go.sum of their module change
       - id: go-mod-tidy
         name: go mod tidy (go)
         language: system

@@ -19,6 +19,8 @@ linters:
     - prealloc
     - cyclop
     - gosec
+    - depguard
+    - forbidigo
 
   settings:
     revive:
@@ -26,6 +28,7 @@ linters:
         - name: indent-error-flow
         - name: exported
         - name: var-naming
+        - name: package-comments
     cyclop:
       max-complexity: 15
     gocritic:
@@ -35,6 +38,18 @@ linters:
         - opinionated
         - experimental
         - diagnostic
+    depguard:
+      rules:
+        crypto-rand-only:
+          deny:
+            - pkg: math/rand
+              desc: "GO-02: use crypto/rand"
+            - pkg: math/rand/v2
+              desc: "GO-02: use crypto/rand"
+    forbidigo:
+      forbid:
+        - pattern: '^exec\.Command$'
+          msg: "GO-05: use exec.CommandContext"
 
 formatters:
   enable:

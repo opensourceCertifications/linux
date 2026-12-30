@@ -33,9 +33,21 @@ Boundaries that keep it a lab (these are the project's own design rules):
 
 - Break code runs **on testenv only**, delivered by the monitor over the `testenv` SSH alias. Never
   run a break binary on the developer's host or on the monitor VM.
-- Don't break the lab's own plumbing: root SSH from monitor, the TCP report channel back to the monitor,
-  and the denylist in `go/library/file_selector.go`.
+- Don't destroy the lab's own plumbing: the files behind root SSH from monitor and the candidate's route to root
+  (the denylist in `go/library/file_selector.go`: loader, libc, sshd, bash, sudo, PAM, login, getty, scp; and,
+  outside the denylist, `/root/.ssh`), and the report channel code. A break must not corrupt, delete or replace these.
+- **Cutting connectivity is allowed, and common.** A break may take down testenv's networking, firewall, DNS or
+  routes, even though that also cuts monitor SSH and the report channel until the candidate repairs it. That is
+  repairable damage, not destroyed plumbing. (Planned, not built: the monitor detects the lost connection and starts
+  a timer.) A break whose report can't get through is covered by the monitor's 30 s listener timeout.
+- **The grading path is not plumbing.** Breaks may (and are meant to) damage what Ansible and the checks need
+  on testenv: Python, rpm/dnf, networking, the clock. Repairing it is the candidate's job; if testenv can't be
+  graded, the candidate fails. This is deliberate. Don't "fix" it by extending the denylist, and don't flag it
+  as an exam bug. Why: `docs/philosophy.md`.
 - Nothing escapes the VM pair: no spreading to other hosts, no sending data outside the lab network, and no
-  targeting addresses other than the lab VMs.
+  attacking or targeting addresses other than the lab VMs. A break may *fetch* information from a remote address
+  (read-only, e.g. `curl` a public URL).
+- Whether `/etc/ssh` (host keys, `sshd_config`) counts as plumbing, and how protection is enforced as breaks scale,
+  is an open design question (GitHub issue #72). Until it is decided, don't write breaks against `/etc/ssh`.
 
 Architecture, the break contract, commands and conventions are in `CLAUDE.md` and `docs/overview.md`.
